@@ -67,7 +67,7 @@ from sapguimcp.backend.desktop._element_finder import (
 )
 from sapguimcp.backend.desktop._key_mapping import key_to_vkey
 from sapguimcp.backend.desktop.types import ComTreeSnapshot
-from sapguimcp.models.alv_models import TableCellClickResult
+from sapguimcp.models.alv_models import ModifyCellResult, TableCellClickResult
 from sapguimcp.models.base import CheckActivateResult, PopupButton, PopupInfo, PopupType
 from sapguimcp.models.sap_results import (
     ButtonInfo,
@@ -121,7 +121,10 @@ def _confirms_activation(message: str) -> bool:
 
 
 def _classify_popup(title: str, message: str) -> PopupType:
-    """Popup type from keywords (substrings, any case) in its title and text, in every language."""
+    """Popup type from keywords (any case) in its title and text, in every language.
+
+    Error and info keywords match as substrings, confirm keywords only as whole words.
+    """
     popup = lang.universal().popup
     combined = f"{message} {title}"
     if popup.type_error.contains(combined):
@@ -309,6 +312,10 @@ _WINDOW_UNCHANGED_TIMEOUT_S = 0.3
 _WINDOW_RELAYOUT_TIMEOUT_S = 0.5
 
 
+class _MinimizedWindowError(Exception):
+    """The main window is minimized: read the table control without maximizing it."""
+
+
 @contextmanager
 def _maximized_main_window(session: Any, element_id: str) -> Iterator[None]:
     """Maximize the main window while a table control inside it is read, and restore its size afterwards.
@@ -317,7 +324,8 @@ def _maximized_main_window(session: Any, element_id: str) -> Iterator[None]:
     ``_read_table_control``), so a larger window is the only way to read more of its rows. Nothing is done for a
     control in a popup. If maximizing does not change the window's size it already was maximized (on any monitor), and
     it is left as it is. A window that was resized is restored in any case, also if reading fails; a failing resize
-    only means fewer rows are read.
+    only means fewer rows are read. A minimized window is left minimized: maximizing and restoring it would bring it to
+    the front of the user's desktop.
     """
     window: Any = None
     candidate: Any = None
@@ -329,11 +337,15 @@ def _maximized_main_window(session: Any, element_id: str) -> Iterator[None]:
             candidate = getattr(candidate, "com", getattr(candidate, "_com", candidate))
             control = session.find_by_id(element_id)
             raw = getattr(control, "com", getattr(control, "_com", control))
+            if _is_minimized(candidate):
+                raise _MinimizedWindowError
             size_before = (int(candidate.Width), int(candidate.Height))
             visible_before = int(raw.VisibleRowCount)
             candidate.maximize()
             if _wait_for_window_resize(session, candidate, element_id, size_before, visible_before):
                 window = candidate
+        except _MinimizedWindowError:
+            logger.debug("The main window is minimized, reading the table control without maximizing it")
         except Exception:  # pylint: disable=broad-exception-caught
             logger.warning("The main window could not be maximized, reading the table control as it is", exc_info=True)
             window = _window_if_resized(candidate, size_before)
@@ -353,6 +365,17 @@ def _maximized_main_window(session: Any, element_id: str) -> Iterator[None]:
                     logger.warning(
                         "The table control's layout after restoring the window is not readable", exc_info=True
                     )
+
+
+def _is_minimized(window: Any) -> bool:
+    """True if the SAP GUI window is minimized (iconified); False if that cannot be told."""
+    try:
+        import win32gui  # type: ignore[import-untyped]  # pylint: disable=import-outside-toplevel
+
+        return bool(win32gui.IsIconic(int(window.Handle)))
+    except Exception:  # pylint: disable=broad-exception-caught
+        logger.debug("Could not tell whether the main window is minimized", exc_info=True)
+        return False
 
 
 def _window_if_resized(window: Any, size_before: tuple[int, int] | None) -> Any:
@@ -614,6 +637,54 @@ def _read_grid_rows(grid: Any, headers: list[str], start: int, end: int) -> list
             except Exception:  # pylint: disable=broad-exception-caught
                 logger.debug("Could not restore the grid's first visible row", exc_info=True)
     return rows
+
+
+def _locate_table(session: Any) -> tuple[Any, str, str] | None:
+    """``(control, type name, element id)`` of the first grid or table control of the active window, or None.
+
+    Same lookup and order as ``read_table``, so a write targets the control ``sap_read_table`` showed.
+    """
+    wnd = session.find_by_id(_active_window_id(session))
+    for elem in _flatten(cast(Any, wnd).dump_tree()):
+        if elem.type_as_number == 80:
+            return session.find_by_id(elem.id), "GuiTableControl", elem.id
+        if elem.type_as_number == 122:
+            shell = session.find_by_id(elem.id)
+            if isinstance(shell, GuiGridView):
+                return shell, "GuiGridView", elem.id
+    return None
+
+
+def _grid_column_names(grid: Any) -> list[str]:
+    """Technical names of a grid's columns in displayed order, the headers ``read_table`` shows."""
+    col_order = grid.column_order
+    # a Python list from sapsucker, or a raw COM collection
+    return (
+        [str(c) for c in col_order]
+        if isinstance(col_order, list)
+        else [str(col_order(i)) for i in range(col_order.Count)]
+    )
+
+
+def _resolve_grid_column(columns: list[str], column: int | str) -> str:
+    """Technical column name for a 0-based index or a name (case-insensitive) among the displayed columns.
+
+    A hidden column is not in ``columns`` and is refused: ``sap_read_table`` does not show it either.
+    """
+    if isinstance(column, int):
+        if not 0 <= column < len(columns):
+            raise ValueError(f"Column index {column} is out of range: the grid has {len(columns)} column(s).")
+        return columns[column]
+    wanted = column.strip().upper()
+    for name in columns:
+        if name.upper() == wanted:
+            return name
+    raise ValueError(f"Column '{column}' not found. Columns: {', '.join(columns)}.")
+
+
+def _status_bar_text(session: Any, wnd_id: str) -> str:
+    sbar = session.find_by_id(f"{wnd_id}/sbar", raise_error=False)
+    return "" if sbar is None else str(cast(Any, sbar).text).strip()
 
 
 class DesktopBackend:
@@ -896,7 +967,13 @@ class DesktopBackend:
                         "success": True,
                     },
                 )
-                return LoginResult(success=True, user=user_name, session_id=new_session_id)
+                return LoginResult(
+                    success=True,
+                    user=user_name,
+                    session_id=new_session_id,
+                    language=logon_language,
+                    language_support=lang.language_support(logon_language) if logon_language else None,
+                )
             except Exception as e:
                 # #789: surface the real COM cause sapsucker's message hides. No retry (#879).
                 failure = classify_login_failure(e)
@@ -1960,34 +2037,49 @@ class DesktopBackend:
         and text values from dump_tree(). This is NOT an ARIA snapshot.
         Used for LLM context, not structured parsing.
         """
-        snapshot, _, _ = await self.get_snapshot_with_depth()
+        snapshot, *_ = await self.get_snapshot_with_depth()
         return snapshot
 
-    async def get_snapshot_with_depth(self, depth: int | None = None) -> tuple[ComTreeSnapshot, int, int]:
+    async def get_snapshot_with_depth(
+        self, depth: int | None = None, root: str | None = None, exclude: list[str] | None = None
+    ) -> tuple[ComTreeSnapshot, int, int, int]:
         """Get a text dump with optional truncation and metadata.
 
         Args:
-            depth: If given, truncate the tree to this many levels.
+            depth: If given, truncate the tree to this many levels (counted from *root*).
+            root: Element id to dump instead of the active window, e.g. ``wnd[0]/usr``.
+            exclude: Element ids whose subtrees are left out, e.g. ``wnd[0]/mbar``.
 
         Returns:
-            (snapshot, max_depth_found, elements_hidden)
+            (snapshot, max_depth_found, elements_hidden, elements_excluded)
+
+        Raises:
+            ValueError: *root* does not exist on the current screen.
         """
         from sapguimcp.backend.desktop._snapshot_render import (  # pylint: disable=import-outside-toplevel
             render_snapshot_lines,
         )
         from sapguimcp.backend.desktop._truncation import (  # pylint: disable=import-outside-toplevel
+            prune_tree,
             truncate_tree,
         )
 
         session = self.require_session()
 
-        def _dump() -> tuple[str, int, int]:
-            wnd_id = _active_window_id(session)
-            wnd = session.find_by_id(wnd_id)
-            tree = cast(Any, wnd).dump_tree()
+        def _dump() -> tuple[str, int, int, int]:
+            start = session.find_by_id(root or _active_window_id(session), raise_error=False)
+            if start is None:
+                raise ValueError(f"Element '{root}' not found on the current screen. Copy an id= from the snapshot.")
+            if not hasattr(start, "dump_tree"):  # only containers (user area, shells, tabs, ...) have children
+                raise ValueError(f"Element '{root}' has no child elements. Pass a container id as root.")
+            tree = cast(Any, start).dump_tree()
 
             max_depth_found = 0
             elements_hidden = 0
+            elements_excluded = 0
+
+            if exclude:
+                tree, elements_excluded = prune_tree(tree, exclude)
 
             if depth is not None:
                 tree, max_depth_found, elements_hidden = truncate_tree(tree, depth)
@@ -2002,10 +2094,10 @@ class DesktopBackend:
                     f"Use depth={max_depth_found} to see everything.]"
                 )
 
-            return "\n".join(lines), max_depth_found, elements_hidden
+            return "\n".join(lines), max_depth_found, elements_hidden, elements_excluded
 
-        text, max_depth_found, elements_hidden = await self.com.run(_dump, retry_server_fault=True)
-        return ComTreeSnapshot(text), max_depth_found, elements_hidden
+        text, max_depth_found, elements_hidden, elements_excluded = await self.com.run(_dump, retry_server_fault=True)
+        return ComTreeSnapshot(text), max_depth_found, elements_hidden, elements_excluded
 
     async def take_screenshot(self) -> bytes:
         """Take a screenshot of the SAP GUI window."""
@@ -2146,6 +2238,132 @@ class DesktopBackend:
             return TableCellClickResult(success=True, row=row, column=str(column), selector_used="com")
         except Exception as e:
             return TableCellClickResult(success=False, row=row, column=str(column), selector_used="com", error=str(e))
+
+    async def modify_cell(
+        self,
+        row: int,
+        column: int | str,
+        value: str,
+        expected_current: str | None = None,
+        expected_row: dict[str, str] | None = None,
+    ) -> ModifyCellResult:
+        """Write one cell of the editable ALV grid on screen and read it back (#1010).
+
+        Never writes a cell other than the requested one: a grid addresses rows absolutely (no window offset to get
+        wrong), an untransferred row is loaded before it is read, and ``expected_current`` / ``expected_row`` turn the
+        write into a compare-and-swap against a row that moved since it was read. The grid usually keeps the change in
+        the frontend until Enter or a save; some grids react at once.
+        """
+        session = self.require_session()
+        write_started = False  # set on the COM thread; read here if the call ends in an error (e.g. a watchdog halt)
+
+        def _modify() -> ModifyCellResult:
+            nonlocal write_started
+            found = _locate_table(session)
+            if found is None:
+                raise ValueError("No ALV grid on screen.")
+            grid, kind, _ = found
+            if kind != "GuiGridView":  # lang-ok: COM type name
+                raise ValueError("Table controls are not supported yet, only ALV grids.")
+            row_count = int(grid.row_count)
+            if not 1 <= row <= row_count:
+                raise ValueError(f"Row {row} is out of range: the grid has {row_count} row(s).")
+            columns = _grid_column_names(grid)
+            col = _resolve_grid_column(columns, column)
+            # Every condition is kept, also two on the same column (expected_current and an expected_row entry).
+            expected = [(_resolve_grid_column(columns, k), v.strip()) for k, v in (expected_row or {}).items()]
+            if expected_current is not None:
+                expected.append((col, expected_current.strip()))
+            row0 = row - 1
+            wnd_id = _active_window_id(session)
+            # An untransferred row reads blank or as a placeholder, its changeable state included: load it first.
+            if _row_not_fully_loaded({c: str(grid.get_cell_value(row0, c)) for c in columns}, row0):
+                try:
+                    grid.first_visible_row = row0
+                except Exception as exc:
+                    raise ValueError(f"Could not scroll to row {row} to load it ({exc}).") from exc
+                if (now_wnd := _active_window_id(session)) != wnd_id:
+                    raise ValueError(f"Scrolling to row {row} opened window {now_wnd}: handle it first.")
+            if not grid.get_cell_changeable(row0, col):
+                raise ValueError(f"The cell in row {row}, column {col} is not editable.")
+            cell_type = str(grid.get_cell_type(row0, col))  # an error here refuses the write: the type is unknown
+            if cell_type != "Normal":  # lang-ok: COM cell type
+                raise ValueError(f"The cell in row {row}, column {col} is a {cell_type} cell; only text cells.")
+            current = {c: str(grid.get_cell_value(row0, c)).strip() for c in {col, *(c for c, _ in expected)}}
+            previous = current[col]
+            differing = [f"{c} holds '{current[c]}', not '{v}'" for c, v in expected if current[c] != v]
+            if differing:
+                raise ValueError(
+                    f"Row {row} is not the expected row: {'; '.join(differing)}. It may have moved since it was read."
+                )
+            status_before = _status_bar_text(session, wnd_id)
+            base: dict[str, Any] = {"row": row, "column": col, "previous_value": previous}
+            try:
+                write_started = True
+                grid.modify_cell(row0, col, value)
+            except Exception as exc:
+                try:
+                    now: str | None = str(grid.get_cell_value(row0, col)).strip()
+                except Exception:
+                    now = None
+                if now is not None and now != previous:
+                    return ModifyCellResult.failure(
+                        f"The write raised an error ({exc}), but the cell changed from '{previous}' to '{now}'.",
+                        value=now,
+                        written=True,
+                        **base,
+                    )
+                state = "could not be read again" if now is None else f"still reads '{previous}'"
+                return ModifyCellResult.failure(
+                    f"The write raised an error ({exc}) and the cell {state}: it is unknown whether anything was "
+                    "written.",
+                    value=now or "",
+                    **base,
+                )
+            try:
+                post_wnd = _active_window_id(session)
+                notes = []
+                if post_wnd != wnd_id:
+                    notes.append(f"The write opened window {post_wnd}: handle it first.")
+                status_after = _status_bar_text(session, post_wnd)
+                if status_after and status_after != status_before:
+                    notes.append(f"Status bar: {status_after}")  # lang-ok: our own message
+                actual = str(grid.get_cell_value(row0, col)).strip()
+            except Exception as exc:
+                return ModifyCellResult.failure(
+                    f"The cell was written but could not be read back: {exc}", written=True, **base
+                )
+            taken = actual == value.strip()
+            if taken:
+                notes.append(
+                    "The change usually reaches SAP only with Enter or a save (some grids react at once): "
+                    "press Enter to run its input checks, then save."
+                )
+            result: dict[str, Any] = {"value": actual, "note": " ".join(notes), "active_window": post_wnd, **base}
+            if taken:
+                return ModifyCellResult(written=True, **result)
+            if actual == previous:
+                return ModifyCellResult.failure(
+                    f"The cell still holds '{previous}': SAP did not take '{value.strip()}'.", **result
+                )
+            return ModifyCellResult.failure(
+                f"The cell in row {row}, column {col} changed from '{previous}' to '{actual}', "
+                f"not to the requested '{value.strip()}'.",
+                written=True,
+                **result,
+            )
+
+        try:
+            return await self.com.run(_modify)
+        except Exception as e:
+            logger.debug("modify_cell refused or failed", exc_info=True)
+            if write_started:  # e.g. the session was halted after the write was sent
+                return ModifyCellResult.failure(
+                    f"{e} The write was already sent: it is unknown whether the cell was modified; read it again.",
+                    row=row,
+                    column=str(column),
+                )
+            return ModifyCellResult.failure(f"{e} No cell was modified.", row=row, column=str(column))
 
     async def get_dropdown_options(self, label: str) -> list[str]:
         """Get options from a GuiComboBox dropdown found by label.

@@ -48,7 +48,7 @@ EN = LanguagePack(
     popup=PopupSection(
         type_error=Text(("Error",)),
         type_info=Text(("Information",)),
-        type_confirm=Text(("Confirm", "Yes", "No")),
+        type_confirm=Text(("Confirm", "Yes", "No"), word=True),
         inactive_objects=Text(("Inactive Objects",), fold=False),
         original_language_hint=RegexText((r"original[\s\S]*language", r"language[\s\S]*original")),
         maintain_in_original=Text(("Maint. in orig. lang.",)),
@@ -220,7 +220,7 @@ EN = LanguagePack(
         date_field=Text(("Date",)),
         no_dumps=Text(("No entries found", "No short dumps", "No dumps")),
         col_time=Text(("Time",)),
-        col_program=Text(("Program", "Terminated Program")),
+        col_program=Text(("Program", "Terminated Program", "Canceled Program")),
         col_error_type=Text(("Runtime Errors", "Runtime Error")),
         col_short_text=Text(("Short Text",)),
         call_stack_heading=Text(("Active Calls/Events", "Active Calls", "Call Stack")),
