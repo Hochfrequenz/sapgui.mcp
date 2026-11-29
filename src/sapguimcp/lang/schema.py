@@ -101,7 +101,7 @@ class PopupSection:
     type_confirm: Text
     """Keyword that classifies a desktop popup as a confirmation (substring, checked last).
 
-    Short variants such as ``Ja`` and ``No`` also match inside other words, as they always did."""
+    Short variants such as ``Ja`` and ``No`` only match as whole words."""
     inactive_objects: Text
     """Title of the "Inactive Objects" popup during activation. ``fold=False``: the WebGUI checks it
     case-sensitively in the ARIA snapshot; the desktop lower-cases both sides itself."""
