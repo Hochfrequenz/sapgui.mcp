@@ -23,6 +23,7 @@ from sapguimcp.tools.edit_helpers import (
     change_mode_requested,
     describe_failed_replace,
     leave_editor_after,
+    revert_not_activated,
 )
 from sapguimcp.tools.field_helpers import fill_field_with_keyboard
 
@@ -133,12 +134,16 @@ async def _edit_in_editor(
         reverted = await backend.replace_editor_source(backup_source)
         if reverted:
             revert_result = await backend.check_and_activate()
-            if revert_result.success:
+            if revert_result.success and revert_result.activated:
                 result.messages.append("Auto-reverted to original source and re-activated successfully")
-            else:
+            elif revert_result.success:
+                # No activation confirmation from the backend: do not claim the restore worked
                 result.messages.append(
-                    f"Auto-reverted source but re-activation failed: {'; '.join(revert_result.messages)}"
+                    "Auto-reverted source but re-activation could not be confirmed: "
+                    f"{'; '.join(revert_result.messages)}"
                 )
+            else:
+                result.messages.append(revert_not_activated(revert_result.messages))
         else:
             result.messages.append(REVERT_FAILED)
 

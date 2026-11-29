@@ -57,10 +57,14 @@ async def go_home(backend) -> None:  # type: ignore[no-untyped-def]
 
 
 async def assert_left_editor(backend, tcode: str) -> None:  # type: ignore[no-untyped-def]
-    """The edit tool left ``tcode`` without a dialog standing, so the object is no longer locked (#1166)."""
+    """The edit tool left ``tcode`` without a dialog standing, so the object is no longer locked (#1166).
+
+    Positive end state, so a leave that silently did nothing cannot pass: ``/n`` ends on SAP Easy Access
+    (``SESSION_MANAGER``), measured on S/4HANA and ECC for SE24, SE37 and SE38.
+    """
     assert await backend.check_popup() is None, "A dialog is still open after the edit"
     transaction = (await backend.get_screen_info()).transaction
-    assert transaction != tcode, f"The session is still in {tcode} after the edit, so the object stays locked"
+    assert transaction == "SESSION_MANAGER", f"The session did not leave {tcode} for Easy Access: {transaction}"
 
 
 # Successful, non-empty abapGit repo lists, cached to spare repeated SAP round trips.

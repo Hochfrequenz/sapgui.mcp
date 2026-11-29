@@ -167,6 +167,7 @@ async def test_se38_broken_source_is_reverted_and_reactivated(pack, backend):
         result = await _edit_check_activate(backend, _TEST_REPORT, broken, pack)
         assert not result.success, "A syntax error must fail the edit"
         assert "Auto-reverted to original source and re-activated successfully" in (result.error or ""), result.error
+        await assert_left_editor(backend, "SE38")  # also after a failed edit (#1166)
         await go_home(backend)
 
         nav_error = await _navigate_and_open_editor_desktop(backend, _TEST_REPORT, pack)
