@@ -47,6 +47,10 @@ def any_session(request: pytest.FixtureRequest) -> Any:
         ("Januar", "", PopupType.UNKNOWN),
         ("Note", "", PopupType.UNKNOWN),
         ("Unknown", "", PopupType.UNKNOWN),
+        ("Save data?", "Yes", PopupType.CONFIRM),
+        ("Salvare i dati?", "Sì", PopupType.CONFIRM),  # non-ASCII variant still bounded as a word
+        ("Bestätigungsabfrage", "", PopupType.UNKNOWN),  # whole words only: compounds no longer count
+        ("Confirmation", "", PopupType.UNKNOWN),
     ],
 )
 def test_desktop_popup_type_in_every_language(title: str, message: str, expected: PopupType) -> None:

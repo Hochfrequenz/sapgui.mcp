@@ -50,9 +50,10 @@ session_pages=..., keys=...)`, modelled on the same sections of `en.py` (same ki
    messages are English only; keep the EN values there, as `it.py` does.
 4. Run the guards: `uv run --group tests pytest unittests/lang -q`.
    `unittests/lang/test_core_pack.py` checks that no keyword of the new language changes how the
-   EN and DE popup and status texts of the tests are classified. These keywords are matched as
-   substrings in every session, so a short word ("No", "Info") can turn a German popup into a
-   different type.
+   EN and DE popup and status texts of the tests are classified. These keywords are matched in
+   every session, most of them as substrings, so a short word ("Info") can turn a German popup into
+   a different type. `popup.type_confirm` is matched as whole words only; keep `word=True` on it,
+   because every pack must use the same flags.
 
 To turn a core pack into a full pack later, follow the procedure below; the core sections carry
 over, and the pack moves from `_CORE_PACKS` to `_PACKS`.
