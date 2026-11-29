@@ -121,7 +121,10 @@ def _confirms_activation(message: str) -> bool:
 
 
 def _classify_popup(title: str, message: str) -> PopupType:
-    """Popup type from keywords (substrings, any case) in its title and text, in every language."""
+    """Popup type from keywords (any case) in its title and text, in every language.
+
+    Error and info keywords match as substrings, confirm keywords only as whole words.
+    """
     popup = lang.universal().popup
     combined = f"{message} {title}"
     if popup.type_error.contains(combined):
