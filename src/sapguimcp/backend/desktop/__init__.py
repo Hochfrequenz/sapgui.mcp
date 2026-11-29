@@ -111,6 +111,35 @@ _MAX_POPUP_ROUNDS = 3
 _DECISION_POPUP_PROGRAM = "SAPLSPO1"
 
 
+def _dialog_open(session: Any) -> bool:
+    """True while any modal dialog (``wnd[1]`` to ``wnd[3]``) stands."""
+    return any(session.find_by_id(f"wnd[{i}]", raise_error=False) is not None for i in (1, 2, 3))
+
+
+def _close_dialogs_topmost(session: Any, *, answer_no: bool) -> list[str]:
+    """Close the standing dialogs one at a time, topmost first, and look again after every key.
+
+    Only the topmost window ever gets a key, and never Enter, whose default answer can be "Activate" or "Yes".
+    With ``answer_no`` a dialog with a "No" button (``SPOP-OPTION2`` of SAP's standard decision popup) gets
+    that button, by ID and not by text; every other dialog gets F12 (Cancel). The number of keys is bounded,
+    so a dialog that ignores them may still stand afterwards (check :func:`_dialog_open`). Returns what each
+    dialog got (``"no"`` or ``"cancel"``).
+    """
+    actions: list[str] = []
+    for _ in range(_MAX_POPUP_ROUNDS + 1):
+        index = next((i for i in (3, 2, 1) if session.find_by_id(f"wnd[{i}]", raise_error=False) is not None), None)
+        if index is None:
+            break
+        no_button = session.find_by_id(f"wnd[{index}]/usr/btnSPOP-OPTION2", raise_error=False) if answer_no else None
+        if no_button is not None:
+            cast(Any, no_button).press()
+            actions.append("no")
+        else:
+            cast(Any, session.find_by_id(f"wnd[{index}]")).send_v_key(12)  # F12 = Cancel
+            actions.append("cancel")
+    return actions
+
+
 def _confirms_activation(message: str) -> bool:
     """True when ``message`` positively reports a completed activation.
 
@@ -2858,19 +2887,9 @@ class DesktopBackend:
                     messages.append(entry)
 
             def cancel_all(label: str) -> None:
-                """Cancel every open dialog with F12, topmost first, and re-look after each key.
-
-                Only the topmost window ever gets a key.  A dialog that ignores F12 is
-                retried; the number of keys is bounded and a leftover is recorded.
-                """
-                for _ in range(_MAX_POPUP_ROUNDS + 1):
-                    window = next(
-                        (w for i in (3, 2, 1) if (w := session.find_by_id(f"wnd[{i}]", raise_error=False))), None
-                    )
-                    if window is None:
-                        return
-                    cast(Any, window).send_v_key(12)  # F12 = Cancel
-                if any(session.find_by_id(f"wnd[{i}]", raise_error=False) is not None for i in (1, 2, 3)):
+                """Cancel every open dialog with F12, topmost first; a leftover is recorded."""
+                _close_dialogs_topmost(session, answer_no=False)
+                if _dialog_open(session):
                     note(label, "a dialog is still open after it was cancelled with F12")
 
             def collect(label: str, *, activating: bool = False) -> tuple[str, str]:
@@ -2925,7 +2944,7 @@ class DesktopBackend:
                         unexpected_dialogs.append(title)
                     cast(Any, popup).send_v_key(0)  # Confirm with Enter
 
-                if any(session.find_by_id(f"wnd[{i}]", raise_error=False) is not None for i in (1, 2, 3)):
+                if _dialog_open(session):
                     error_dialogs.append("<dialog still open>")
                     note(
                         label, f"a dialog was still open after {_MAX_POPUP_ROUNDS} confirmations and is being cancelled"
@@ -2974,6 +2993,35 @@ class DesktopBackend:
         except Exception as e:
             logger.warning("check_and_activate", extra={"error": str(e)})
             return CheckActivateResult(success=False, error=str(e), messages=[], activated=False)
+
+    async def leave_transaction_without_saving(self, tcode: str) -> bool:
+        """End ``tcode`` with ``/n`` without saving anything; True when the session is no longer in it.
+
+        Leaving releases the locks an editor in change mode holds (#1166). A session that is not in ``tcode``
+        is left alone. Dialogs are answered topmost first by position and button ID, never by text and never
+        with Enter, whose default answer can be "Yes", that is: save. Dialogs already open before ``/n`` (for
+        example a language dialog that could not be closed) only get F12 (Cancel), since their "No" may mean
+        something else. Only a dialog that ``/n`` itself raises (such as "save changes?") gets its "No" button
+        (``SPOP-OPTION2`` of the standard decision popup) when it has one, else F12. On SAP S/4HANA and ECC,
+        ``/n`` leaves SE24, SE37 and SE38 with unsaved changes without any dialog.
+        """
+        session = self.require_session()
+        answered: list[str] = []  # what each dialog got, logged so a live run shows whether "No" was pressed
+
+        def _leave() -> bool:
+            if str(session.info.transaction) != tcode:
+                return True
+            answered.extend(f"before /n: {action}" for action in _close_dialogs_topmost(session, answer_no=False))
+            if _dialog_open(session):  # the command field cannot be used while a modal dialog stands
+                return False
+            cast(Any, session.find_by_id("wnd[0]/tbar[0]/okcd")).text = "/n"
+            cast(Any, session.find_by_id("wnd[0]")).send_v_key(0)
+            answered.extend(f"after /n: {action}" for action in _close_dialogs_topmost(session, answer_no=True))
+            return not _dialog_open(session) and str(session.info.transaction) != tcode
+
+        left = await self.com.run(_leave)
+        logger.info("leave_transaction_without_saving", extra={"tcode": tcode, "left": left, "answered": answered})
+        return left
 
     async def dismiss_language_dialog(self) -> None:
         """Dismiss the 'Different original and logon languages' dialog if present.
