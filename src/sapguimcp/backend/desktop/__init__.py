@@ -106,6 +106,10 @@ _ERROR_MESSAGE_TYPES = frozenset({"E", "A", "X"})
 #: How often to re-read the status bar while answering stacked popups.
 _MAX_POPUP_ROUNDS = 3
 
+#: Program of SAP's generic decision dialog (POPUP_TO_CONFIRM and friends). The activation-error
+#: dialog is this screen on S/4HANA and ECC; Enter answers its default button, "Activate" (#1169).
+_DECISION_POPUP_PROGRAM = "SAPLSPO1"
+
 
 def _confirms_activation(message: str) -> bool:
     """True when ``message`` positively reports a completed activation.
@@ -2816,8 +2820,22 @@ class DesktopBackend:
         activation outcome (#859).
 
         ``activated`` is only True when the final message positively confirms
-        an activation; ``success`` is False only on explicit error evidence,
-        so a merely unconfirmed activation does not trigger an auto-revert.
+        an activation.  ``success`` is False on an error message, on an
+        activation-error dialog and on a dialog still open after the
+        confirmation rounds; a merely unconfirmed activation does not trigger
+        an auto-revert.
+
+        Keys only ever go to the topmost window.  A dialog standing on top of
+        another one (``wnd[2]`` over ``wnd[1]``, typically the activation-error
+        dialog over the "Inactive Objects" worklist, whose Enter would answer
+        "Activate") is an explicit activation failure, recognised by position
+        and not by title: all open dialogs are cancelled with F12, one at a time
+        and topmost first, and ``success`` is False so the edit tools revert.
+        Without a worklist the error dialog stands at ``wnd[1]`` itself: during
+        the activation, an unrecognised ``wnd[1]`` that is SAP's generic
+        decision dialog (``SAPLSPO1``) is therefore cancelled the same way.
+        Dialogs still open after the confirmation rounds are cancelled and
+        reported as a failure as well (#1169).
         """
 
         session = self.require_session()
@@ -2828,6 +2846,7 @@ class DesktopBackend:
             wnd = session.find_by_id("wnd[0]")
             messages: list[str] = []
             unexpected_dialogs: list[str] = []
+            error_dialogs: list[str] = []
 
             def read_sbar() -> tuple[str, str]:
                 sbar = session.find_by_id("wnd[0]/sbar")
@@ -2838,7 +2857,23 @@ class DesktopBackend:
                 if entry not in messages:
                     messages.append(entry)
 
-            def collect(label: str) -> tuple[str, str]:
+            def cancel_all(label: str) -> None:
+                """Cancel every open dialog with F12, topmost first, and re-look after each key.
+
+                Only the topmost window ever gets a key.  A dialog that ignores F12 is
+                retried; the number of keys is bounded and a leftover is recorded.
+                """
+                for _ in range(_MAX_POPUP_ROUNDS + 1):
+                    window = next(
+                        (w for i in (3, 2, 1) if (w := session.find_by_id(f"wnd[{i}]", raise_error=False))), None
+                    )
+                    if window is None:
+                        return
+                    cast(Any, window).send_v_key(12)  # F12 = Cancel
+                if any(session.find_by_id(f"wnd[{i}]", raise_error=False) is not None for i in (1, 2, 3)):
+                    note(label, "a dialog is still open after it was cancelled with F12")
+
+            def collect(label: str, *, activating: bool = False) -> tuple[str, str]:
                 """Read the status bar, answering popups until none is left.
 
                 Every Enter is followed by another read, so the outcome that
@@ -2846,6 +2881,9 @@ class DesktopBackend:
                 (#859).  Unrecognised dialogs are still confirmed — leaving a
                 modal standing would block every later call — but they are
                 recorded, and they stop us claiming a confirmed activation.
+                The exception is a generic decision dialog during the
+                activation: it is the activation-error dialog, and Enter would
+                answer "Activate" (#1169).
                 """
                 last_msg, last_type = "", ""
                 for _ in range(_MAX_POPUP_ROUNDS + 1):
@@ -2853,31 +2891,59 @@ class DesktopBackend:
                     if msg:
                         last_msg, last_type = msg, msg_type
                         note(label, msg)
+                    stacked = session.find_by_id("wnd[2]", raise_error=False)
+                    if stacked is not None:
+                        # Position, not title: a dialog on top of a dialog we confirmed is the
+                        # activation-error dialog, and Enter would answer "Activate" (#1169).
+                        error_title = str(cast(Any, stacked).text)
+                        error_dialogs.append(error_title)
+                        note(label, f"activation error dialog '{error_title}' appeared and is being cancelled")
+                        cancel_all(label)
+                        return last_msg, last_type
                     popup = session.find_by_id("wnd[1]", raise_error=False)
                     if popup is None:
                         return last_msg, last_type
                     title = str(cast(Any, popup).text)
                     if not any(known in title.lower() for known in safe_popups):
+                        try:
+                            program = str(getattr(getattr(session, "info", None), "program", ""))
+                        except Exception:  # pylint: disable=broad-exception-caught
+                            program = ""  # unknown screen: handled like any unrecognised dialog
+                        logger.warning(
+                            "check_and_activate_unexpected_dialog",
+                            extra={"title": title, "program": program, "phase": label},
+                        )
+                        if activating and program.upper() == _DECISION_POPUP_PROGRAM:
+                            error_dialogs.append(title)
+                            note(
+                                label,
+                                f"generic decision dialog '{title}' appeared during the activation and is being "
+                                "cancelled, since Enter could answer 'Activate' on an activation-error dialog",
+                            )
+                            cancel_all(label)
+                            return last_msg, last_type
                         unexpected_dialogs.append(title)
-                        logger.warning("check_and_activate_unexpected_dialog", extra={"title": title})
                     cast(Any, popup).send_v_key(0)  # Confirm with Enter
 
-                if session.find_by_id("wnd[1]", raise_error=False) is not None:
-                    unexpected_dialogs.append("<dialog still open>")
-                    note(label, f"a dialog was still open after {_MAX_POPUP_ROUNDS} confirmations")
+                if any(session.find_by_id(f"wnd[{i}]", raise_error=False) is not None for i in (1, 2, 3)):
+                    error_dialogs.append("<dialog still open>")
+                    note(
+                        label, f"a dialog was still open after {_MAX_POPUP_ROUNDS} confirmations and is being cancelled"
+                    )
+                    cancel_all(label)
                 return last_msg, last_type
 
             # Check (Ctrl+F2 = VKey 26)
             cast(Any, wnd).send_v_key(26)
             _, check_type = collect("Check")
-            if check_type in _ERROR_MESSAGE_TYPES:
+            if check_type in _ERROR_MESSAGE_TYPES or error_dialogs:
                 return messages, False, False
 
             # Activate (Ctrl+F3 = VKey 27)
             cast(Any, wnd).send_v_key(27)
-            msg, msg_type = collect("Activate")
+            msg, msg_type = collect("Activate", activating=True)
 
-            failed = msg_type in _ERROR_MESSAGE_TYPES
+            failed = msg_type in _ERROR_MESSAGE_TYPES or bool(error_dialogs)
             activated = not failed and not unexpected_dialogs and _confirms_activation(msg)
             if not failed and not activated:
                 detail = (
