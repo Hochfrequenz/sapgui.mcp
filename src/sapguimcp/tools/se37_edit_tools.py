@@ -22,6 +22,7 @@ from sapguimcp.tools.edit_helpers import (
     confirm_language_dialog,
     describe_failed_replace,
     leave_editor_after,
+    revert_not_activated,
     switch_to_change_mode,
 )
 from sapguimcp.tools.se37_tools import _fill_fm_name_desktop, _se37_display_reached
@@ -154,9 +155,7 @@ async def _edit_fm_in_editor(
                     f"{'; '.join(revert_result.messages)}"
                 )
             else:
-                result.messages.append(
-                    f"Auto-reverted source but re-activation failed: {'; '.join(revert_result.messages)}"
-                )
+                result.messages.append(revert_not_activated(revert_result.messages))
         else:
             result.messages.append(REVERT_FAILED)
 

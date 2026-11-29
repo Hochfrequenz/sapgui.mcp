@@ -123,6 +123,14 @@ async def test_dialogs_already_open_are_closed_topmost_first_before_leaving() ->
 
 
 @pytest.mark.anyio
+async def test_a_dialog_open_before_leaving_gets_f12_even_with_a_no_button() -> None:
+    """Review of #1172: "No" on a dialog that /n did not raise may mean something else, so it is only cancelled."""
+    session = _FakeSession("SE38", dialogs=[_Dialog(has_no_button=True)], popup_on_leave=_Dialog(leaves_on_no=True))
+    assert await _make_backend(session).leave_transaction_without_saving("SE38") is True
+    assert session.events == ["wnd[1]:F12", "main:0:/n", "wnd[1]:No"]
+
+
+@pytest.mark.anyio
 async def test_a_popup_without_a_no_button_is_cancelled_and_reported_when_it_keeps_the_session() -> None:
     # F12 on a "save changes?" popup without the standard buttons cancels the leaving: the session stays
     session = _FakeSession("SE38", popup_on_leave=_Dialog(has_no_button=False))

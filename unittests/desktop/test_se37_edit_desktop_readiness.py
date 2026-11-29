@@ -289,7 +289,7 @@ async def test_edit_reports_a_failed_reactivation_after_the_revert(lang_de: Lang
     )
     result = await _edit_check_activate_fm(backend, "Z_X", _NEW, lang_de)
     assert not result.success
-    assert "Auto-reverted source but re-activation failed: Locked" in result.check_messages
+    assert any("Auto-revert incomplete" in m and "(Locked)" in m for m in result.check_messages)
 
 
 @pytest.mark.anyio

@@ -31,6 +31,7 @@ from sapguimcp.tools.edit_helpers import (
     confirm_language_dialog,
     describe_failed_replace,
     leave_editor_after,
+    revert_not_activated,
     switch_to_change_mode,
 )
 from sapguimcp.tools.field_helpers import fill_field_with_keyboard
@@ -239,9 +240,7 @@ async def _edit_method_in_editor(
             if revert_result.success:
                 result.messages.append("Auto-reverted to original source and re-activated successfully")
             else:
-                result.messages.append(
-                    f"Auto-reverted source but re-activation failed: {'; '.join(revert_result.messages)}"
-                )
+                result.messages.append(revert_not_activated(revert_result.messages))
         else:
             result.messages.append(REVERT_FAILED)
 

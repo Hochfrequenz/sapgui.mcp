@@ -32,6 +32,20 @@ REVERT_FAILED = (
 )
 
 
+def revert_not_activated(messages: list[str]) -> str:
+    """Message for a revert whose own check or activation failed: the editor is then left without saving.
+
+    "Auto-reverted" would be wrong here: the restored buffer is discarded by the leave step, so the server keeps
+    whatever the first Ctrl+F3 saved (#1172 review).
+    """
+    return (
+        "WARNING: Auto-revert incomplete. The original source was put back into the editor, but its check or "
+        f"activation failed ({'; '.join(messages)}). The editor is left without saving. If the activation of the "
+        "new source failed (Ctrl+F3 saves first), an inactive version with the new source may remain on the "
+        "server: restore it from backup_source."
+    )
+
+
 def change_mode_requested() -> None:
     """Record that the edit tool is about to switch its own object to change mode, so it has to leave afterwards."""
     _change_mode_requested.set(True)
