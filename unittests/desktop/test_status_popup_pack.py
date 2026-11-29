@@ -43,6 +43,10 @@ def any_session(request: pytest.FixtureRequest) -> Any:
         ("Daten sichern?", "Ja", PopupType.CONFIRM),
         ("Inaktive Objekte", "", PopupType.UNKNOWN),
         ("Inactive Objects", "", PopupType.UNKNOWN),
+        ("Jahr", "", PopupType.UNKNOWN),
+        ("Januar", "", PopupType.UNKNOWN),
+        ("Note", "", PopupType.UNKNOWN),
+        ("Unknown", "", PopupType.UNKNOWN),
     ],
 )
 def test_desktop_popup_type_in_every_language(title: str, message: str, expected: PopupType) -> None:
