@@ -2905,14 +2905,21 @@ class DesktopBackend:
                         return last_msg, last_type
                     title = str(cast(Any, popup).text)
                     if not any(known in title.lower() for known in safe_popups):
-                        program = str(getattr(getattr(session, "info", None), "program", ""))
+                        try:
+                            program = str(getattr(getattr(session, "info", None), "program", ""))
+                        except Exception:  # pylint: disable=broad-exception-caught
+                            program = ""  # unknown screen: handled like any unrecognised dialog
                         logger.warning(
                             "check_and_activate_unexpected_dialog",
                             extra={"title": title, "program": program, "phase": label},
                         )
                         if activating and program.upper() == _DECISION_POPUP_PROGRAM:
                             error_dialogs.append(title)
-                            note(label, f"activation error dialog '{title}' appeared and is being cancelled")
+                            note(
+                                label,
+                                f"generic decision dialog '{title}' appeared during the activation and is being "
+                                "cancelled, since Enter could answer 'Activate' on an activation-error dialog",
+                            )
                             cancel_all(label)
                             return last_msg, last_type
                         unexpected_dialogs.append(title)
