@@ -242,11 +242,14 @@ class StackedSession:
         worklist_title: str = INACTIVE_OBJECTS,
         ignored_f12: int = 0,
         endless_worklist: bool = False,
+        direct_error_title: str | None = None,
     ) -> None:
         self._activation_fails = activation_fails
         self._worklist_title = worklist_title
         self._ignored_f12 = ignored_f12  # F12 presses that leave the window open
         self._endless_worklist = endless_worklist  # Enter never closes the worklist
+        # Ctrl+F3 opens this activation-error dialog at wnd[1], without a worklist (#1169 review)
+        self._direct_error_title = direct_error_title
         self.windows: dict[int, str] = {}
         self.message = ""
         self.keys: list[tuple[int, int]] = []
@@ -256,7 +259,10 @@ class StackedSession:
         if index != max(self.windows, default=0):
             raise AssertionError(f"key {key} sent to covered window wnd[{index}]")
         if index == 0 and key == 27:
-            self.windows[1] = self._worklist_title
+            self.windows[1] = self._direct_error_title or self._worklist_title
+        elif index == 1 and key == 0 and self._direct_error_title:
+            del self.windows[1]  # Enter answers "Activate": the broken source is activated
+            self.message = "Objekt(e) wurde(n) aktiviert"
         elif index == 1 and key == 0:
             if self._activation_fails:
                 self.windows[2] = "Aktivierungsfehler"
@@ -268,6 +274,16 @@ class StackedSession:
                 self._ignored_f12 -= 1
             else:
                 del self.windows[index]
+
+    @property
+    def info(self) -> Any:
+        """``session.info`` describes the topmost window: the worklist screen or the generic decision dialog."""
+        top = max(self.windows, default=0)
+        if top == 0:
+            return MagicMock(program="SAPLEDITOR", screen_number=0)
+        if top == 1 and not self._direct_error_title:
+            return MagicMock(program="SAPLSEWORKINGAREA", screen_number=205)
+        return MagicMock(program="SAPLSPO1", screen_number=500)
 
     def find_by_id(self, element_id: str, raise_error: bool = True) -> Any:
         del raise_error  # a missing window is always None here
@@ -339,3 +355,25 @@ class TestActivationErrorDialog:
         assert result.activated is False
         assert (1, 12) in session.keys
         assert session.windows == {}
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("title", ["Aktivierungsfehler", "Errore di attivazione sconosciuto"])
+    async def test_error_dialog_without_worklist_is_cancelled_not_confirmed(self, title):
+        """#1169 review: without a worklist the error dialog is wnd[1]; Enter would activate the broken source."""
+        session = StackedSession(direct_error_title=title)
+        result = await make_backend(session).check_and_activate()
+        assert result.success is False
+        assert result.activated is False
+        assert title in (result.error or "")
+        assert (1, 0) not in session.keys
+        assert (1, 12) in session.keys
+        assert session.windows == {}
+
+    @pytest.mark.anyio
+    async def test_unknown_worklist_title_alone_is_still_confirmed(self):
+        """The worklist screen is not the generic decision dialog, so an unknown title still gets Enter."""
+        session = StackedSession(worklist_title="Lista oggetti sconosciuta")
+        result = await make_backend(session).check_and_activate()
+        assert result.success is True
+        assert (1, 0) in session.keys
+        assert (1, 12) not in session.keys
