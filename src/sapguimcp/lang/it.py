@@ -63,7 +63,7 @@ IT = LanguagePack(
     popup=PopupSection(
         type_error=Text(("Errore",)),
         type_info=Text(("Informazione",)),
-        type_confirm=Text(("Confermare", "Sì", "No")),
+        type_confirm=Text(("Confermare", "Sì", "No"), word=True),
         inactive_objects=Text(("Oggetti inattivi",), fold=False),
         original_language_hint=RegexText(("originale[\\s\\S]*lingua", "lingua[\\s\\S]*originale")),
         maintain_in_original=Text(("Agg. in lingua orig.",)),
