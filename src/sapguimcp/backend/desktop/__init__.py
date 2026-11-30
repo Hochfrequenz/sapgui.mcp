@@ -109,6 +109,39 @@ _ERROR_MESSAGE_TYPES = frozenset({"E", "A", "X"})
 #: How often to re-read the status bar while answering stacked popups.
 _MAX_POPUP_ROUNDS = 3
 
+#: Program of SAP's generic decision dialog (POPUP_TO_CONFIRM and friends). The activation-error
+#: dialog is this screen on S/4HANA and ECC; Enter answers its default button, "Activate" (#1169).
+_DECISION_POPUP_PROGRAM = "SAPLSPO1"
+
+
+def _dialog_open(session: Any) -> bool:
+    """True while any modal dialog (``wnd[1]`` to ``wnd[3]``) stands."""
+    return any(session.find_by_id(f"wnd[{i}]", raise_error=False) is not None for i in (1, 2, 3))
+
+
+def _close_dialogs_topmost(session: Any, *, answer_no: bool) -> list[str]:
+    """Close the standing dialogs one at a time, topmost first, and look again after every key.
+
+    Only the topmost window ever gets a key, and never Enter, whose default answer can be "Activate" or "Yes".
+    With ``answer_no`` a dialog with a "No" button (``SPOP-OPTION2`` of SAP's standard decision popup) gets
+    that button, by ID and not by text; every other dialog gets F12 (Cancel). The number of keys is bounded,
+    so a dialog that ignores them may still stand afterwards (check :func:`_dialog_open`). Returns what each
+    dialog got (``"no"`` or ``"cancel"``).
+    """
+    actions: list[str] = []
+    for _ in range(_MAX_POPUP_ROUNDS + 1):
+        index = next((i for i in (3, 2, 1) if session.find_by_id(f"wnd[{i}]", raise_error=False) is not None), None)
+        if index is None:
+            break
+        no_button = session.find_by_id(f"wnd[{index}]/usr/btnSPOP-OPTION2", raise_error=False) if answer_no else None
+        if no_button is not None:
+            cast(Any, no_button).press()
+            actions.append("no")
+        else:
+            cast(Any, session.find_by_id(f"wnd[{index}]")).send_v_key(12)  # F12 = Cancel
+            actions.append("cancel")
+    return actions
+
 
 def _confirms_activation(message: str) -> bool:
     """True when ``message`` positively reports a completed activation.
@@ -124,7 +157,10 @@ def _confirms_activation(message: str) -> bool:
 
 
 def _classify_popup(title: str, message: str) -> PopupType:
-    """Popup type from keywords (substrings, any case) in its title and text, in every language."""
+    """Popup type from keywords (any case) in its title and text, in every language.
+
+    Error and info keywords match as substrings, confirm keywords only as whole words.
+    """
     popup = lang.universal().popup
     combined = f"{message} {title}"
     if popup.type_error.contains(combined):
@@ -312,6 +348,10 @@ _WINDOW_UNCHANGED_TIMEOUT_S = 0.3
 _WINDOW_RELAYOUT_TIMEOUT_S = 0.5
 
 
+class _MinimizedWindowError(Exception):
+    """The main window is minimized: read the table control without maximizing it."""
+
+
 @contextmanager
 def _maximized_main_window(session: Any, element_id: str) -> Iterator[None]:
     """Maximize the main window while a table control inside it is read, and restore its size afterwards.
@@ -320,7 +360,8 @@ def _maximized_main_window(session: Any, element_id: str) -> Iterator[None]:
     ``_read_table_control``), so a larger window is the only way to read more of its rows. Nothing is done for a
     control in a popup. If maximizing does not change the window's size it already was maximized (on any monitor), and
     it is left as it is. A window that was resized is restored in any case, also if reading fails; a failing resize
-    only means fewer rows are read.
+    only means fewer rows are read. A minimized window is left minimized: maximizing and restoring it would bring it to
+    the front of the user's desktop.
     """
     window: Any = None
     candidate: Any = None
@@ -332,11 +373,15 @@ def _maximized_main_window(session: Any, element_id: str) -> Iterator[None]:
             candidate = getattr(candidate, "com", getattr(candidate, "_com", candidate))
             control = session.find_by_id(element_id)
             raw = getattr(control, "com", getattr(control, "_com", control))
+            if _is_minimized(candidate):
+                raise _MinimizedWindowError
             size_before = (int(candidate.Width), int(candidate.Height))
             visible_before = int(raw.VisibleRowCount)
             candidate.maximize()
             if _wait_for_window_resize(session, candidate, element_id, size_before, visible_before):
                 window = candidate
+        except _MinimizedWindowError:
+            logger.debug("The main window is minimized, reading the table control without maximizing it")
         except Exception:  # pylint: disable=broad-exception-caught
             logger.warning("The main window could not be maximized, reading the table control as it is", exc_info=True)
             window = _window_if_resized(candidate, size_before)
@@ -356,6 +401,17 @@ def _maximized_main_window(session: Any, element_id: str) -> Iterator[None]:
                     logger.warning(
                         "The table control's layout after restoring the window is not readable", exc_info=True
                     )
+
+
+def _is_minimized(window: Any) -> bool:
+    """True if the SAP GUI window is minimized (iconified); False if that cannot be told."""
+    try:
+        import win32gui  # type: ignore[import-untyped]  # pylint: disable=import-outside-toplevel
+
+        return bool(win32gui.IsIconic(int(window.Handle)))
+    except Exception:  # pylint: disable=broad-exception-caught
+        logger.debug("Could not tell whether the main window is minimized", exc_info=True)
+        return False
 
 
 def _window_if_resized(window: Any, size_before: tuple[int, int] | None) -> Any:
@@ -1061,7 +1117,13 @@ class DesktopBackend:
                         "success": True,
                     },
                 )
-                return LoginResult(success=True, user=user_name, session_id=new_session_id)
+                return LoginResult(
+                    success=True,
+                    user=user_name,
+                    session_id=new_session_id,
+                    language=logon_language,
+                    language_support=lang.language_support(logon_language) if logon_language else None,
+                )
             except Exception as e:
                 # #789: surface the real COM cause sapsucker's message hides. No retry (#879).
                 failure = classify_login_failure(e)
@@ -2125,34 +2187,49 @@ class DesktopBackend:
         and text values from dump_tree(). This is NOT an ARIA snapshot.
         Used for LLM context, not structured parsing.
         """
-        snapshot, _, _ = await self.get_snapshot_with_depth()
+        snapshot, *_ = await self.get_snapshot_with_depth()
         return snapshot
 
-    async def get_snapshot_with_depth(self, depth: int | None = None) -> tuple[ComTreeSnapshot, int, int]:
+    async def get_snapshot_with_depth(
+        self, depth: int | None = None, root: str | None = None, exclude: list[str] | None = None
+    ) -> tuple[ComTreeSnapshot, int, int, int]:
         """Get a text dump with optional truncation and metadata.
 
         Args:
-            depth: If given, truncate the tree to this many levels.
+            depth: If given, truncate the tree to this many levels (counted from *root*).
+            root: Element id to dump instead of the active window, e.g. ``wnd[0]/usr``.
+            exclude: Element ids whose subtrees are left out, e.g. ``wnd[0]/mbar``.
 
         Returns:
-            (snapshot, max_depth_found, elements_hidden)
+            (snapshot, max_depth_found, elements_hidden, elements_excluded)
+
+        Raises:
+            ValueError: *root* does not exist on the current screen.
         """
         from sapguimcp.backend.desktop._snapshot_render import (  # pylint: disable=import-outside-toplevel
             render_snapshot_lines,
         )
         from sapguimcp.backend.desktop._truncation import (  # pylint: disable=import-outside-toplevel
+            prune_tree,
             truncate_tree,
         )
 
         session = self.require_session()
 
-        def _dump() -> tuple[str, int, int]:
-            wnd_id = _active_window_id(session)
-            wnd = session.find_by_id(wnd_id)
-            tree = cast(Any, wnd).dump_tree()
+        def _dump() -> tuple[str, int, int, int]:
+            start = session.find_by_id(root or _active_window_id(session), raise_error=False)
+            if start is None:
+                raise ValueError(f"Element '{root}' not found on the current screen. Copy an id= from the snapshot.")
+            if not hasattr(start, "dump_tree"):  # only containers (user area, shells, tabs, ...) have children
+                raise ValueError(f"Element '{root}' has no child elements. Pass a container id as root.")
+            tree = cast(Any, start).dump_tree()
 
             max_depth_found = 0
             elements_hidden = 0
+            elements_excluded = 0
+
+            if exclude:
+                tree, elements_excluded = prune_tree(tree, exclude)
 
             if depth is not None:
                 tree, max_depth_found, elements_hidden = truncate_tree(tree, depth)
@@ -2167,10 +2244,10 @@ class DesktopBackend:
                     f"Use depth={max_depth_found} to see everything.]"
                 )
 
-            return "\n".join(lines), max_depth_found, elements_hidden
+            return "\n".join(lines), max_depth_found, elements_hidden, elements_excluded
 
-        text, max_depth_found, elements_hidden = await self.com.run(_dump, retry_server_fault=True)
-        return ComTreeSnapshot(text), max_depth_found, elements_hidden
+        text, max_depth_found, elements_hidden, elements_excluded = await self.com.run(_dump, retry_server_fault=True)
+        return ComTreeSnapshot(text), max_depth_found, elements_hidden, elements_excluded
 
     async def take_screenshot(self) -> bytes:
         """Take a screenshot of the SAP GUI window."""
@@ -2973,8 +3050,22 @@ class DesktopBackend:
         activation outcome (#859).
 
         ``activated`` is only True when the final message positively confirms
-        an activation; ``success`` is False only on explicit error evidence,
-        so a merely unconfirmed activation does not trigger an auto-revert.
+        an activation.  ``success`` is False on an error message, on an
+        activation-error dialog and on a dialog still open after the
+        confirmation rounds; a merely unconfirmed activation does not trigger
+        an auto-revert.
+
+        Keys only ever go to the topmost window.  A dialog standing on top of
+        another one (``wnd[2]`` over ``wnd[1]``, typically the activation-error
+        dialog over the "Inactive Objects" worklist, whose Enter would answer
+        "Activate") is an explicit activation failure, recognised by position
+        and not by title: all open dialogs are cancelled with F12, one at a time
+        and topmost first, and ``success`` is False so the edit tools revert.
+        Without a worklist the error dialog stands at ``wnd[1]`` itself: during
+        the activation, an unrecognised ``wnd[1]`` that is SAP's generic
+        decision dialog (``SAPLSPO1``) is therefore cancelled the same way.
+        Dialogs still open after the confirmation rounds are cancelled and
+        reported as a failure as well (#1169).
         """
 
         session = self.require_session()
@@ -2985,6 +3076,7 @@ class DesktopBackend:
             wnd = session.find_by_id("wnd[0]")
             messages: list[str] = []
             unexpected_dialogs: list[str] = []
+            error_dialogs: list[str] = []
 
             def read_sbar() -> tuple[str, str]:
                 sbar = session.find_by_id("wnd[0]/sbar")
@@ -2995,7 +3087,13 @@ class DesktopBackend:
                 if entry not in messages:
                     messages.append(entry)
 
-            def collect(label: str) -> tuple[str, str]:
+            def cancel_all(label: str) -> None:
+                """Cancel every open dialog with F12, topmost first; a leftover is recorded."""
+                _close_dialogs_topmost(session, answer_no=False)
+                if _dialog_open(session):
+                    note(label, "a dialog is still open after it was cancelled with F12")
+
+            def collect(label: str, *, activating: bool = False) -> tuple[str, str]:
                 """Read the status bar, answering popups until none is left.
 
                 Every Enter is followed by another read, so the outcome that
@@ -3003,6 +3101,9 @@ class DesktopBackend:
                 (#859).  Unrecognised dialogs are still confirmed — leaving a
                 modal standing would block every later call — but they are
                 recorded, and they stop us claiming a confirmed activation.
+                The exception is a generic decision dialog during the
+                activation: it is the activation-error dialog, and Enter would
+                answer "Activate" (#1169).
                 """
                 last_msg, last_type = "", ""
                 for _ in range(_MAX_POPUP_ROUNDS + 1):
@@ -3010,31 +3111,59 @@ class DesktopBackend:
                     if msg:
                         last_msg, last_type = msg, msg_type
                         note(label, msg)
+                    stacked = session.find_by_id("wnd[2]", raise_error=False)
+                    if stacked is not None:
+                        # Position, not title: a dialog on top of a dialog we confirmed is the
+                        # activation-error dialog, and Enter would answer "Activate" (#1169).
+                        error_title = str(cast(Any, stacked).text)
+                        error_dialogs.append(error_title)
+                        note(label, f"activation error dialog '{error_title}' appeared and is being cancelled")
+                        cancel_all(label)
+                        return last_msg, last_type
                     popup = session.find_by_id("wnd[1]", raise_error=False)
                     if popup is None:
                         return last_msg, last_type
                     title = str(cast(Any, popup).text)
                     if not any(known in title.lower() for known in safe_popups):
+                        try:
+                            program = str(getattr(getattr(session, "info", None), "program", ""))
+                        except Exception:  # pylint: disable=broad-exception-caught
+                            program = ""  # unknown screen: handled like any unrecognised dialog
+                        logger.warning(
+                            "check_and_activate_unexpected_dialog",
+                            extra={"title": title, "program": program, "phase": label},
+                        )
+                        if activating and program.upper() == _DECISION_POPUP_PROGRAM:
+                            error_dialogs.append(title)
+                            note(
+                                label,
+                                f"generic decision dialog '{title}' appeared during the activation and is being "
+                                "cancelled, since Enter could answer 'Activate' on an activation-error dialog",
+                            )
+                            cancel_all(label)
+                            return last_msg, last_type
                         unexpected_dialogs.append(title)
-                        logger.warning("check_and_activate_unexpected_dialog", extra={"title": title})
                     cast(Any, popup).send_v_key(0)  # Confirm with Enter
 
-                if session.find_by_id("wnd[1]", raise_error=False) is not None:
-                    unexpected_dialogs.append("<dialog still open>")
-                    note(label, f"a dialog was still open after {_MAX_POPUP_ROUNDS} confirmations")
+                if _dialog_open(session):
+                    error_dialogs.append("<dialog still open>")
+                    note(
+                        label, f"a dialog was still open after {_MAX_POPUP_ROUNDS} confirmations and is being cancelled"
+                    )
+                    cancel_all(label)
                 return last_msg, last_type
 
             # Check (Ctrl+F2 = VKey 26)
             cast(Any, wnd).send_v_key(26)
             _, check_type = collect("Check")
-            if check_type in _ERROR_MESSAGE_TYPES:
+            if check_type in _ERROR_MESSAGE_TYPES or error_dialogs:
                 return messages, False, False
 
             # Activate (Ctrl+F3 = VKey 27)
             cast(Any, wnd).send_v_key(27)
-            msg, msg_type = collect("Activate")
+            msg, msg_type = collect("Activate", activating=True)
 
-            failed = msg_type in _ERROR_MESSAGE_TYPES
+            failed = msg_type in _ERROR_MESSAGE_TYPES or bool(error_dialogs)
             activated = not failed and not unexpected_dialogs and _confirms_activation(msg)
             if not failed and not activated:
                 detail = (
@@ -3065,6 +3194,35 @@ class DesktopBackend:
         except Exception as e:
             logger.warning("check_and_activate", extra={"error": str(e)})
             return CheckActivateResult(success=False, error=str(e), messages=[], activated=False)
+
+    async def leave_transaction_without_saving(self, tcode: str) -> bool:
+        """End ``tcode`` with ``/n`` without saving anything; True when the session is no longer in it.
+
+        Leaving releases the locks an editor in change mode holds (#1166). A session that is not in ``tcode``
+        is left alone. Dialogs are answered topmost first by position and button ID, never by text and never
+        with Enter, whose default answer can be "Yes", that is: save. Dialogs already open before ``/n`` (for
+        example a language dialog that could not be closed) only get F12 (Cancel), since their "No" may mean
+        something else. Only a dialog that ``/n`` itself raises (such as "save changes?") gets its "No" button
+        (``SPOP-OPTION2`` of the standard decision popup) when it has one, else F12. On SAP S/4HANA and ECC,
+        ``/n`` leaves SE24, SE37 and SE38 with unsaved changes without any dialog.
+        """
+        session = self.require_session()
+        answered: list[str] = []  # what each dialog got, logged so a live run shows whether "No" was pressed
+
+        def _leave() -> bool:
+            if str(session.info.transaction) != tcode:
+                return True
+            answered.extend(f"before /n: {action}" for action in _close_dialogs_topmost(session, answer_no=False))
+            if _dialog_open(session):  # the command field cannot be used while a modal dialog stands
+                return False
+            cast(Any, session.find_by_id("wnd[0]/tbar[0]/okcd")).text = "/n"
+            cast(Any, session.find_by_id("wnd[0]")).send_v_key(0)
+            answered.extend(f"after /n: {action}" for action in _close_dialogs_topmost(session, answer_no=True))
+            return not _dialog_open(session) and str(session.info.transaction) != tcode
+
+        left = await self.com.run(_leave)
+        logger.info("leave_transaction_without_saving", extra={"tcode": tcode, "left": left, "answered": answered})
+        return left
 
     async def dismiss_language_dialog(self) -> None:
         """Dismiss the 'Different original and logon languages' dialog if present.
