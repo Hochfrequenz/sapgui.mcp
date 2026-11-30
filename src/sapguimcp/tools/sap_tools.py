@@ -594,7 +594,8 @@ def register_sap_tools(mcp: FastMCP) -> None:  # pylint: disable=too-many-statem
             # Send the keystroke (backend handles bring_to_front, networkidle, status bar)
             result = await backend.press_key(key)
 
-            # Wait for popup to render: until the session is idle, at most the former fixed 300 ms (#928).
+            # The result above was read right after the synchronous send_v_key. Let the session settle before the next
+            # tool call: until it is idle, at most the former fixed 300 ms (#928).
             # Like that fixed wait, a failed readiness poll must not turn the sent key into a failure.
             with suppress(Exception):
                 await backend.wait_for_ready(timeout_ms=300)
