@@ -401,3 +401,51 @@ def test_contract_of_the_shared_table_control_helpers() -> None:
     # A padded control reports rows + VisibleRowCount - 1.
     assert _table_control_row_total(row_count=26, visible=5, shown=5) == 22
     assert _table_control_row_total(row_count=3, visible=5, shown=2) == 2
+
+
+_TAB_TC_ID = "wnd[0]/usr/tabsTAB/tabpONE/ssubSUB:SAPLDEMO:0100/tblDEMOFLIGHTS"
+
+
+@pytest.mark.anyio
+async def test_a_table_control_in_a_tab_subscreen_is_not_scrolled(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys.modules[__name__], "_TC_ID", _TAB_TC_ID)
+    tc = _TableControl()
+    result = await _modify(_Session(tc), 9, "Airline", "UA")
+    _refused(result, tc, "in a tab subscreen")
+    assert tc.VerticalScrollbar.writes == []
+    assert not result.scrolled
+    assert "submitted the screen" not in (result.error or "")
+
+
+@pytest.mark.anyio
+async def test_a_visible_row_of_a_table_control_in_a_tab_subscreen_is_written(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys.modules[__name__], "_TC_ID", _TAB_TC_ID)
+    tc = _TableControl()
+    result = await _modify(_Session(tc), 3, "Airline", "UA")
+    assert result.success, result.error
+    assert tc.VerticalScrollbar.writes == []
+    assert tc.writes == [(2, "DEMO-CARRID", "UA")]
+
+
+@pytest.mark.anyio
+async def test_the_key_cells_of_expected_row_get_the_id_check_of_the_target_cell() -> None:
+    tc = _TableControl()
+    tc.id_override[(3, 2)] = (2, 2)  # the cell found for the From column claims to be in the Flight column
+    result = await _modify(_Session(tc), 3, "Airline", "UA", expected_row={"From": "CITY2"})
+    _refused(result, tc, "column From is")
+
+
+@pytest.mark.anyio
+async def test_a_checkbox_key_column_of_expected_row_is_refused() -> None:
+    tc = _TableControl()
+    result = await _modify(_Session(tc), 3, "Airline", "UA", expected_row={"Mark": ""})
+    _refused(result, tc, "is a GuiCheckBox; only text fields")
+
+
+@pytest.mark.anyio
+async def test_a_refusal_after_a_scroll_says_the_scroll_submitted_the_screen() -> None:
+    tc = _TableControl()
+    tc.shown_top = lambda _: 2
+    result = await _modify(_Session(tc), 9, "Airline", "UA")
+    assert result.scrolled
+    assert "No cell was modified. The scroll had already submitted the screen." in (result.error or "")

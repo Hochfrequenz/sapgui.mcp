@@ -254,10 +254,16 @@ async def test_table_control_refuses_a_moved_row_an_empty_line_and_a_row_out_of_
     assert not refused.written
     assert "not the expected row" in (refused.error or "")
 
+    # SAP pads a table control with empty lines after its last row (RowCount > rows): row total + 1 is the first one.
+    row_count = await backend.com.run(lambda: int(_raw_table_control(backend.require_session()).RowCount))
+    assert row_count > sorted_table.total_rows, (
+        f"the control has no empty padding line (RowCount {row_count}, {sorted_table.total_rows} rows): "
+        "the padding refusal cannot be checked"
+    )
     empty_line = await backend.modify_cell(sorted_table.total_rows + 1, col, "X")
     assert not empty_line.success
     assert not empty_line.written
-    assert "empty line" in (empty_line.error or "") or "out of range" in (empty_line.error or "")
+    assert "is an empty line after the table control's last row" in (empty_line.error or ""), empty_line.error
 
     out_of_range = await backend.modify_cell(10_000, col, "X", allow_empty_row=True)
     assert not out_of_range.success

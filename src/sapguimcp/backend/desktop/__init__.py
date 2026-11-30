@@ -816,10 +816,10 @@ def _scroll_table_control(session: Any, element_id: str, row: int, wnd_id: str) 
 _TEXT_FIELD_TYPES = frozenset({"GuiTextField", "GuiCTextField"})  # lang-ok: COM type names
 
 
-def _table_control_cell(
+def _checked_table_control_cell(
     view: _TableControlView, row: int, line: int, col_index: int, header: str, columns: list[tuple[str, str]]
 ) -> Any:
-    """The cell of ``row`` (window ``line``) in column ``col_index``, verified as that cell and an editable text field.
+    """The cell of ``row`` (window ``line``) in column ``col_index``, verified as that cell.
 
     The cell's own id must name the line and the column: ``[col,row]`` at its end, and the column's field name (the
     column number in the id need not be the index in ``Columns``, see ``_cell_header``).
@@ -829,9 +829,25 @@ def _table_control_cell(
     match = _TABLE_CELL_ID.search(cell_id)
     if match is None or int(match.group(2)) != line or _cell_header(cell_id, int(match.group(1)), columns) != header:
         raise ValueError(f"The cell found for row {row}, column {header} is {cell_id.rsplit('/', 1)[-1]}, another one.")
+    return cell
+
+
+def _table_control_text_cell(
+    view: _TableControlView, row: int, line: int, col_index: int, header: str, columns: list[tuple[str, str]]
+) -> Any:
+    """Like ``_checked_table_control_cell``, and a text field: only those carry their value in ``Text``."""
+    cell = _checked_table_control_cell(view, row, line, col_index, header, columns)
     cell_type = str(cell.Type)
     if cell_type not in _TEXT_FIELD_TYPES:
         raise ValueError(f"The cell in row {row}, column {header} is a {cell_type}; only text fields.")
+    return cell
+
+
+def _table_control_cell(
+    view: _TableControlView, row: int, line: int, col_index: int, header: str, columns: list[tuple[str, str]]
+) -> Any:
+    """The cell to write: verified as that cell, a text field and editable."""
+    cell = _table_control_text_cell(view, row, line, col_index, header, columns)
     if not cell.Changeable:
         raise ValueError(f"The cell in row {row}, column {header} is not editable.")
     return cell
@@ -2477,6 +2493,12 @@ class DesktopBackend:
             view = _read_view()
             line = _line_in_view(view, row)
             if line is None:
+                if "/tabp" in element_id:
+                    raise ValueError(
+                        f"Row {row} is outside the table control's window, and the control lies in a tab subscreen, "
+                        "where scrolling can crash SAP GUI (#387, #937). Scroll it by hand so the row is in view, "
+                        "or write a row that is."
+                    )
                 scrolled = True  # set before the scroll is sent: a refusal after it must still report it
                 _scroll_table_control(session, element_id, row, wnd_id)
                 view = _read_view()  # the scroll invalidated the old control
@@ -2493,7 +2515,10 @@ class DesktopBackend:
             current: dict[str, str] = {}
             for c, _ in expected:
                 try:
-                    current[c] = str(view.control.GetCell(line, index_of[c]).Text).strip()
+                    key_cell = _table_control_text_cell(view, row, line, index_of[c], c, columns)
+                    current[c] = str(key_cell.Text).strip()
+                except ValueError:
+                    raise  # another cell or not a text field: refused as such
                 except Exception as exc:
                     raise ValueError(f"Column {c} has no cell in row {row} on screen to compare ({exc}).") from exc
             current[col] = str(cell.Text).strip()
@@ -2597,7 +2622,8 @@ class DesktopBackend:
                     f"{e} The write was already sent: it is unknown whether the cell was modified; read it again.",
                     **where,
                 )
-            return ModifyCellResult.failure(f"{e} No cell was modified.", **where)
+            after_scroll = " The scroll had already submitted the screen." if scrolled else ""
+            return ModifyCellResult.failure(f"{e} No cell was modified.{after_scroll}", **where)
 
     async def get_dropdown_options(self, label: str) -> list[str]:
         """Get options from a GuiComboBox dropdown found by label.
