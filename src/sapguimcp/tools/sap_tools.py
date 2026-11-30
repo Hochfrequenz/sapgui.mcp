@@ -11,7 +11,7 @@ This module contains tools for:
 - sap_get_screen_text: Get all readable text from current screen
 - sap_read_table: Read data from ALV grids and tables (with cell selectors)
 - sap_click_table_cell: Click a cell in an ALV grid table
-- sap_modify_cell: Write a cell of an editable ALV grid and read it back
+- sap_modify_cell: Write a cell of an editable ALV grid or table control and read it back
 - sap_read_status_bar: Read status bar messages
 - sap_get_screen_info: Get technical screen information
 - sap_lookup_fields: Look up known field selectors for a transaction
@@ -27,6 +27,7 @@ sap_modify_cell's refusal to write a cell it cannot identify is inspired by kts9
 
 import logging
 import re
+from contextlib import suppress
 from importlib import resources
 from typing import TYPE_CHECKING, Any, Optional
 
@@ -212,8 +213,10 @@ async def _transaction_desktop(backend: "DesktopBackend", tcode: str, new_window
         # Backend always uses /n prefix for non-prefixed tcodes
         result = await backend.enter_transaction(tcode)
 
-        # Small wait to let popup render if it appeared
-        await backend.wait(200)
+        # Let a popup render if it appeared: wait until the session is idle, at most the former fixed 200 ms (#928).
+        # Like that fixed wait, a failed readiness poll must not fail the navigation.
+        with suppress(Exception):
+            await backend.wait_for_ready(timeout_ms=200)
 
         if result.success:
             # SAP stays on the screen it was on and reports the unknown code in the status bar, as a
@@ -591,8 +594,11 @@ def register_sap_tools(mcp: FastMCP) -> None:  # pylint: disable=too-many-statem
             # Send the keystroke (backend handles bring_to_front, networkidle, status bar)
             result = await backend.press_key(key)
 
-            # Wait for popup to render (SAP popups may appear after networkidle)
-            await backend.wait(300)
+            # The result above was read right after the synchronous send_v_key. Let the session settle before the next
+            # tool call: until it is idle, at most the former fixed 300 ms (#928).
+            # Like that fixed wait, a failed readiness poll must not turn the sent key into a failure.
+            with suppress(Exception):
+                await backend.wait_for_ready(timeout_ms=300)
 
             return result
 
@@ -800,9 +806,12 @@ def register_sap_tools(mcp: FastMCP) -> None:  # pylint: disable=too-many-statem
             read_only_hint=False, destructive_hint=True, idempotent_hint=True, open_world_hint=False
         ),
         description=(
-            "Write one cell of the editable ALV grid shown by sap_read_table and read it back. "
+            "Write one cell of the editable ALV grid or table control shown by sap_read_table and read it back. "
             "When you read the row earlier, pass its key columns as expected_row: the write is refused if the row "
-            "moved. The change usually reaches SAP only with Enter or Save; some grids react at once."
+            "moved. A table control row outside its window is scrolled into view (scrolled=True); the scroll "
+            "submits the screen, so the program's input checks run and earlier cell writes reach the program; "
+            "inside a tab subscreen such a row is refused (scrolling there can crash SAP GUI). "
+            "The change usually reaches SAP only with Enter or Save; some grids react at once."
         ),
     )
     async def sap_modify_cell(
@@ -811,19 +820,22 @@ def register_sap_tools(mcp: FastMCP) -> None:  # pylint: disable=too-many-statem
         value: str,
         expected_current: str | None = None,
         expected_row: dict[str, str] | None = None,
+        allow_empty_row: bool = False,
         session: str | None = None,
         agent_id: str | None = None,
     ) -> ModifyCellResult:
         """
-        Write one cell of the first ALV grid of the active window.
+        Write one cell of the first ALV grid or table control of the active window.
 
         Args:
             row: Row number (1-indexed), as sap_read_table shows it
-            column: Column index (0-based) or technical column name, as in sap_read_table's headers
+            column: Column index (0-based), header as in sap_read_table's headers, or technical column name
             value: New cell value
             expected_current: Value the cell must hold now (trimmed); otherwise nothing is written
-            expected_row: Technical column name -> value (trimmed) the row must hold now, e.g. its key columns;
+            expected_row: Column (as for column) -> value (trimmed) the row must hold now, e.g. its key columns;
                 otherwise nothing is written
+            allow_empty_row: Table control only: allow writing into an empty line after the last row (for example
+                to add an entry); refused otherwise
             session: Session ID (e.g., "s1", "s2"). None uses primary session.
             agent_id: Agent identifier for binding check. Optional.
 
@@ -837,7 +849,9 @@ def register_sap_tools(mcp: FastMCP) -> None:  # pylint: disable=too-many-statem
             return ModifyCellResult.failure(str(e), row=row, column=str(column))
 
         try:
-            return await backend.modify_cell(row, column, value, expected_current, expected_row)
+            return await backend.modify_cell(
+                row, column, value, expected_current, expected_row, allow_empty_row=allow_empty_row
+            )
         except Exception as e:  # pylint: disable=broad-exception-caught
             logger.exception("Modifying table cell", extra={"row": row, "column": column})
             return ModifyCellResult.failure(
