@@ -99,9 +99,11 @@ class PopupSection:
     type_info: Text
     """Keyword that classifies a desktop popup as information (substring, checked after ``type_error``)."""
     type_confirm: Text
-    """Keyword that classifies a desktop popup as a confirmation (substring, checked last).
+    """Keyword that classifies a desktop popup as a confirmation (whole word, checked last).
 
-    Short variants such as ``Ja`` and ``No`` also match inside other words, as they always did."""
+    Every variant matches only as a whole word (``word=True`` in every pack), so ``Ja`` does not
+    match in ``Jahr`` and ``No`` not in ``Note``. Compound or derived words no longer count either:
+    ``Bestätigungsabfrage`` and ``Confirmation`` are not confirmations, as on the WebGUI."""
     inactive_objects: Text
     """Title of the "Inactive Objects" popup during activation. ``fold=False``: the WebGUI checks it
     case-sensitively in the ARIA snapshot; the desktop lower-cases both sides itself."""
@@ -243,6 +245,7 @@ class Se37Section:
     changing_tab: Text
     tables_tab: Text
     exceptions_tab: Text
+    source_tab: Text
     parameter_name_column: Text
     """Column titles of the parameter / exception table controls (row dict keys)."""
     typing_column: Text
@@ -397,8 +400,20 @@ class UniversalView:
     keys: KeysSection
 
 
+@dataclass(frozen=True, slots=True)
+class CorePack(UniversalView):
+    """Only the ``all`` sections of one logon language, for a language without a full pack (#1081).
+
+    Enough for login, the language-independent tools and popup handling; the transaction tools
+    (``lang.current()``) still raise ``UnsupportedLanguageError`` for this language.
+    """
+
+    code: str
+    """SAP language key, e.g. ``"FR"``."""
+
+
 PackLike = LanguagePack | UniversalView
-"""What the walkers accept: a pack, a merged view of it, or the universal view."""
+"""What the walkers accept: a pack, a merged view of it, the universal view or a core pack."""
 
 
 # =============================================================================

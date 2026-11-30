@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import faulthandler
 import os
-from typing import TYPE_CHECKING, AsyncIterator
+from typing import TYPE_CHECKING, Any, AsyncIterator, Iterator
 from unittest.mock import MagicMock
 
 import pytest
@@ -28,6 +29,7 @@ if TYPE_CHECKING:
 # ---------------------------------------------------------------------------
 
 TEST_REPORT = "ZTEST_MCP_EDIT"
+TEST_FUNCTION_MODULE = "Z_MCP_TEST_FM"
 TEST_CLASS = "ZCL_TEST_MCP_EDIT"
 TEST_METHOD = "DO_SOMETHING"
 # Local ($TMP) class whose original language (EN) differs from the DE logon language of the test user.
@@ -52,6 +54,17 @@ async def go_home(backend) -> None:  # type: ignore[no-untyped-def]
     """Press F3 multiple times to return to Easy Access screen."""
     for _ in range(5):
         await backend.press_key("F3")
+
+
+async def assert_left_editor(backend, tcode: str) -> None:  # type: ignore[no-untyped-def]
+    """The edit tool left ``tcode`` without a dialog standing, so the object is no longer locked (#1166).
+
+    Positive end state, so a leave that silently did nothing cannot pass: ``/n`` ends on SAP Easy Access
+    (``SESSION_MANAGER``), measured on S/4HANA and ECC for SE24, SE37 and SE38.
+    """
+    assert await backend.check_popup() is None, "A dialog is still open after the edit"
+    transaction = (await backend.get_screen_info()).transaction
+    assert transaction == "SESSION_MANAGER", f"The session did not leave {tcode} for Easy Access: {transaction}"
 
 
 # Successful, non-empty abapGit repo lists, cached to spare repeated SAP round trips.
@@ -190,6 +203,39 @@ def close_owned_connections(sessions, protected_sessions=()) -> int:  # type: ig
 # ---------------------------------------------------------------------------
 # Integration backend fixture (auto-discovered by pytest)
 # ---------------------------------------------------------------------------
+
+
+def _iconify_registered_windows(backend: DesktopBackend) -> None:
+    """Minimize the main window of every registered session. Must run on the COM thread. Best effort."""
+    for sid in backend.registry.list_sessions():
+        with contextlib.suppress(Exception):
+            backend.registry.get_session(sid).find_by_id("wnd[0]").iconify()  # type: ignore[attr-defined]
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _minimized_sap_gui_windows() -> Iterator[None]:
+    """With ``SAPGUI_TEST_MINIMIZED=1``, minimize each SAP GUI window a live test opens, so it stays out of the way."""
+    if os.environ.get("SAPGUI_TEST_MINIMIZED") != "1":
+        yield
+        return
+    original_login, original_open = DesktopBackend.login, DesktopBackend.open_new_session
+
+    async def login(self: DesktopBackend, *args: Any, **kwargs: Any) -> Any:
+        result = await original_login(self, *args, **kwargs)
+        if isinstance(self.com, ComThread):  # not in unit tests with a fake COM thread
+            await self.com.run(lambda: _iconify_registered_windows(self))
+        return result
+
+    async def open_new_session(self: DesktopBackend, *args: Any, **kwargs: Any) -> Any:
+        result = await original_open(self, *args, **kwargs)
+        if isinstance(self.com, ComThread):  # not in unit tests with a fake COM thread
+            await self.com.run(lambda: _iconify_registered_windows(self))
+        return result
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(DesktopBackend, "login", login)
+        mp.setattr(DesktopBackend, "open_new_session", open_new_session)
+        yield
 
 
 @pytest.fixture(scope="module")

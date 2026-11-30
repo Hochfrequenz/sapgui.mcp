@@ -5,7 +5,7 @@ import sys
 import pytest
 
 from sapguimcp.tools.se38_edit_tools import _edit_check_activate, _navigate_and_open_editor_desktop
-from unittests.desktop.conftest import TEST_REPORT, go_home, skip_no_sap
+from unittests.desktop.conftest import TEST_REPORT, assert_left_editor, go_home, skip_no_sap
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
 
@@ -144,4 +144,43 @@ async def test_se38_full_edit_check_activate(pack, backend):
     assert result.program_name == _TEST_REPORT
     assert result.backup_source, "Should have saved a backup"
     assert result.activated
+    await assert_left_editor(backend, "SE38")
     await go_home(backend)
+
+
+@skip_no_sap
+@pytest.mark.anyio
+async def test_se38_broken_source_is_reverted_and_reactivated(pack, backend):
+    """SE38: a syntax error fails the edit, and the tool restores and re-activates the original (#1169).
+
+    On the test systems the activation-error dialog stands on the "Inactive Objects" worklist
+    (``wnd[2]``); without a worklist it is ``wnd[1]`` itself, which the unit tests cover.
+    """
+    nav_error = await _navigate_and_open_editor_desktop(backend, _TEST_REPORT, pack)
+    assert nav_error is None, f"Navigation failed: {nav_error}"
+    original = await backend.read_editor_source()
+    assert original, "Could not read original source"
+    await go_home(backend)
+
+    broken = original.rstrip() + "\nENDFORM."  # a stray ENDFORM, like the duplicated one of #859
+    try:
+        result = await _edit_check_activate(backend, _TEST_REPORT, broken, pack)
+        assert not result.success, "A syntax error must fail the edit"
+        assert "Auto-reverted to original source and re-activated successfully" in (result.error or ""), result.error
+        await assert_left_editor(backend, "SE38")  # also after a failed edit (#1166)
+        await go_home(backend)
+
+        nav_error = await _navigate_and_open_editor_desktop(backend, _TEST_REPORT, pack)
+        assert nav_error is None, f"Navigation failed: {nav_error}"
+        assert _trim(await backend.read_editor_source() or "") == _trim(original)
+    finally:
+        # Only a failed auto-revert leaves the broken source saved; restoring the unchanged source is then
+        # harmless. A cleanup failure is printed, never raised, so it cannot mask the real assertion error.
+        try:
+            await go_home(backend)
+            restored = await _edit_check_activate(backend, _TEST_REPORT, original, pack)
+            await go_home(backend)
+            if not (restored.success and restored.activated):
+                print(f"WARNING: could not restore {_TEST_REPORT}: {restored.error}")
+        except Exception as exc:  # pylint: disable=broad-except
+            print(f"WARNING: could not restore {_TEST_REPORT}: {exc}")
