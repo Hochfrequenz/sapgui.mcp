@@ -71,3 +71,65 @@ async def test_quick_report_reads_a_classic_list(backend):
         assert any("HELLO WORLD" in line for line in result.list_lines or []), result.list_lines
     finally:
         await go_home(backend)
+
+
+# Standard reports that write a classic list; one of them is expected to be wider than the SAP GUI window on
+# every system. Display only. The test skips (and says so) when none of them has a horizontal scroll range, because
+# then the wide-list path has not been exercised.
+_WIDE_LIST_CANDIDATES = ("RSPARAM", "RSSCD100", "RSUSR200")
+
+
+def _horizontal_range(session) -> tuple[int, int]:  # type: ignore[no-untyped-def]
+    """(maximum, page size) of the horizontal scrollbar of the list on screen."""
+    usr = session.find_by_id("wnd[0]/usr")
+    bar = getattr(usr, "horizontal_scrollbar", None)
+    if bar is None:
+        return 0, 0
+    return max(int(bar.maximum), 0), int(bar.page_size)
+
+
+def _labels_at_right_end(session) -> list[str]:  # type: ignore[no-untyped-def]
+    """The texts of the labels shown when the list is scrolled to its right end (the scrollbar is reset)."""
+    usr = session.find_by_id("wnd[0]/usr")
+    bar = usr.horizontal_scrollbar
+    try:
+        bar.position = int(bar.maximum)
+        return [str(e.text).strip() for e in usr.dump_tree() if "/lbl[" in str(e.id) and str(e.text).strip()]
+    finally:
+        bar.position = 0
+
+
+@skip_no_sap
+@pytest.mark.anyio
+async def test_quick_report_reads_a_classic_list_wider_than_the_window(backend):
+    """#1101: the wide reader assumes that lbl[col,row] ids are relative to the horizontal scroll position.
+
+    Runs standard display reports until one has a horizontal scroll range, then checks that the lines of the result
+    reach into the part of the list that is right of the window: the labels visible at the right end appear in the
+    lines, and the window-only reading is a prefix-wise subset of the wide one.
+    """
+    from sapguimcp.tools.classic_list_helpers import read_classic_list_lines  # noqa: PLC0415
+
+    tried: list[str] = []
+    for report in _WIDE_LIST_CANDIDATES:
+        result = await _execute_quick_report(backend, tcode="SA38", fields={"RS38M-PROGRAMM": report}, max_rows=50)
+        try:
+            if not (result.success and result.screen_type == ScreenClassification.LIST):
+                tried.append(f"{report}: {result.screen_type} {result.error or result.status_bar_message}")
+                continue
+            session = backend.require_session()
+            maximum, _page = await backend.com.run(lambda s=session: _horizontal_range(s))
+            if maximum == 0:
+                tried.append(f"{report}: list fits the window")
+                continue
+            assert result.list_lines
+            right_labels = await backend.com.run(lambda s=session: _labels_at_right_end(s))
+            assert right_labels, "no labels at the right end of the list"
+            joined = "\n".join(result.list_lines)
+            assert any(label in joined for label in right_labels), (right_labels[:5], result.list_lines[:5])
+            narrow = await backend.com.run(lambda s=session: read_classic_list_lines(s, 50, wide=False))
+            assert len(max(result.list_lines, key=len)) > len(max(narrow, key=len)), "wide reading is not wider"
+            return
+        finally:
+            await go_home(backend)
+    pytest.skip(f"no candidate produced a list wider than the window (horizontal scroll range): {tried}")

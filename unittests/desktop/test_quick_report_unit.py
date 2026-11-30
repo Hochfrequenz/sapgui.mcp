@@ -293,6 +293,19 @@ async def test_an_error_in_the_status_bar_after_entering_the_transaction_fails()
 
 
 @pytest.mark.anyio
+async def test_max_rows_above_the_limit_is_rejected() -> None:
+    backend = _backend(_SELECTION)
+    result = await _run(backend, max_rows=1001)
+    assert not result.success
+    assert "max_rows" in (result.error or "")
+    backend.enter_transaction.assert_not_awaited()
+    server = FastMCP("t")
+    register_quick_report_tools(server)
+    tool = await server.get_tool("sap_quick_report")
+    assert tool.parameters["properties"]["max_rows"]["maximum"] == 1000
+
+
+@pytest.mark.anyio
 async def test_max_rows_below_one_is_rejected() -> None:
     result = await _run(_backend(_SELECTION), max_rows=0)
     assert not result.success
@@ -383,7 +396,7 @@ async def test_a_failed_f8_is_a_failure_with_the_reason() -> None:
     backend.press_key.return_value = KeyboardResult(success=False, key="F8", error="Unknown key: F8")
     result = await _run(backend)
     assert not result.success
-    assert "F8 could not be sent" in (result.error or "")
+    assert "the report may have run" in (result.error or "")
     assert "Unknown key" in (result.error or "")
 
 
@@ -451,6 +464,15 @@ async def test_a_namespaced_transaction_code_is_accepted() -> None:
     result = await _execute_quick_report(backend, tcode="/ABC/REPORT")
     assert result.success
     backend.enter_transaction.assert_awaited_once_with("/ABC/REPORT")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("tcode", ["/abc/report", "/ABC/report", "/abc1/report p=1"])
+async def test_a_lowercase_namespaced_transaction_code_is_accepted(tcode: str) -> None:
+    backend = _backend(_SELECTION, _result_screen())
+    result = await _execute_quick_report(backend, tcode=tcode)
+    assert result.success, result.error
+    backend.enter_transaction.assert_awaited_once_with(tcode)
 
 
 @pytest.mark.anyio
@@ -537,7 +559,8 @@ async def test_report_executed_tells_whether_f8_was_sent() -> None:
     refused.press_key.return_value = KeyboardResult(success=False, key="F8", error="nope")
     result = await _run(refused)
     assert not result.success
-    assert result.report_executed is False
+    # press_key also fails when only its read-back failed after the key went out: F8 may have run
+    assert result.report_executed is True
 
 
 @pytest.mark.anyio

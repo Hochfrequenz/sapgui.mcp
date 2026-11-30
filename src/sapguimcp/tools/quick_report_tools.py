@@ -25,7 +25,10 @@ _MAX_POST_F8_KEYS = 3
 _CLASSIC_LIST_SCREEN = ("SAPMSSY0", "120")  # program and screen of every classic list, also of its detail lists
 # A plain code, or a code in a namespace (/NAMESPACE/NAME, optionally with parameters). Every other code starting
 # with "/" is a command (/n, /o, /i, /nex, /*, /h ...) that leaves the transaction or opens another window.
-_TCODE = re.compile(r"(?:/[A-Z0-9_]{3,10}/)?[A-Za-z0-9_]+(?: .*)?")  # namespace upper case: "/nab/x" is a command
+# A lowercase namespace must not start with a letter of a command ("/nab/x" is /n plus "ab/x"); SAP upper-cases the
+# code itself, so "/abc/report" works like "/ABC/REPORT".
+_TCODE = re.compile(r"(?:/(?:[A-Z0-9_]{3,10}|(?![nobih])[a-z0-9_]{3,10})/)?[A-Za-z0-9_]+(?: .*)?")
+_MAX_ROWS_LIMIT = 1000  # like sap_tree_read: a bigger read ties up the COM engine, which all calls share
 
 
 def _check_output_file(output_file: str) -> None:
@@ -129,9 +132,11 @@ async def _execute_quick_report(  # noqa: PLR0911  # pylint: disable=too-many-ar
     output_file: str | None = None,
 ) -> QuickReportResult:
     """Run the pipeline. Anything that goes wrong on the way becomes a failure result."""
-    if max_rows < 1:
+    if not 1 <= max_rows <= _MAX_ROWS_LIMIT:
         return QuickReportResult.failure(
-            error=f"max_rows must be >= 1, got {max_rows}", tcode=tcode, screen_type=ScreenClassification.ERROR
+            error=f"max_rows must be between 1 and {_MAX_ROWS_LIMIT}, got {max_rows}",
+            tcode=tcode,
+            screen_type=ScreenClassification.ERROR,
         )
     if output_file:  # checked first: the report must not run when its result cannot be written
         try:
@@ -155,7 +160,7 @@ async def _execute_quick_report(  # noqa: PLR0911  # pylint: disable=too-many-ar
             )
 
     warnings: list[str] = []
-    executed = False  # F8 was sent: the report may have run
+    executed = False  # F8 was attempted: the report may have run
     try:
         # Fields, keys and F8 go to the topmost window: with a popup open they would hit the popup.
         popup = await backend.check_popup()
@@ -208,11 +213,13 @@ async def _execute_quick_report(  # noqa: PLR0911  # pylint: disable=too-many-ar
         executed = True
         pressed = await backend.press_key("F8")
         if not pressed.success:
+            # press_key also fails when only its read-back of the window failed after the key went out, so F8 may
+            # have run: report_executed stays True and the caller must not retry blindly.
             return QuickReportResult.failure(
-                error=f"F8 could not be sent: {pressed.error}",
+                error=f"F8 was pressed but the call failed ({pressed.error}); the report may have run",
                 tcode=tcode,
                 screen_type=ScreenClassification.ERROR,
-                report_executed=False,
+                report_executed=True,
                 warnings=warnings,
             )
         await backend.wait_for_ready()
@@ -280,15 +287,16 @@ def register_quick_report_tools(mcp: FastMCP) -> None:
             "checkboxes, radio buttons), press Execute (F8) and return the result.\n\n"
             "F8 really runs the report: reports that post, change or delete data will do so. Use display reports "
             "or the report's test-run option.\n\n"
-            "Works with any report or list transaction that has a selection screen (VA05, ME2M, MB51, FBL1N, "
-            "Z-transactions, ...). tcode must be a transaction code (namespaces like /NAMESPACE/NAME are fine, "
+            "Works with any report or list transaction that has a selection screen (SM12, SA38 with a report "
+            "name, Z-transactions, ...). tcode must be a transaction code (namespaces like /NAMESPACE/NAME are fine, "
             "/n or /o commands are not). Fields are matched by label or technical name. "
             "SAP remembers the last values of a selection screen: fields you do not pass keep their previous value.\n\n"
-            "success=false with report_executed=false: F8 was not sent. Causes: an open popup, an unknown "
+            "success=false with report_executed=false: F8 was provably not sent. Causes: an open popup, an unknown "
             "transaction, a field, checkbox or radio button that cannot be found, an invalid post_f8_keys entry "
-            "or an unusable output_file; the error says which. success=false with report_executed=true: F8 was "
-            "sent and the call failed afterwards (a post_f8_keys press, reading the result); the report may have "
-            "run, so check the screen with the individual tools and do not retry blindly. success=true: F8 was "
+            "or an unusable output_file; the error says which. success=false with report_executed=true: F8 may "
+            "have been sent (the key press itself failed or its read-back did, or a later step failed, e.g. a "
+            "post_f8_keys press or reading the result); the report may have run, so check the screen with the "
+            "individual tools and do not retry blindly. success=true: F8 was "
             "pressed and screen_type tells what came back: table (ALV grid or table control, in `table`), "
             "list (classic list, in `list_lines`), empty (no data), error (SAP answered with an error or warning, "
             "or F8 did not leave the selection screen; status bar and screen text say why) or unknown (screen "
@@ -307,7 +315,7 @@ def register_quick_report_tools(mcp: FastMCP) -> None:
         fields: dict[str, str] | None = None,
         checkboxes: dict[str, bool] | None = None,
         radios: dict[str, bool] | None = None,
-        max_rows: int = Field(default=30, ge=1),
+        max_rows: int = Field(default=30, ge=1, le=_MAX_ROWS_LIMIT),
         post_f8_keys: list[str] | None = None,
         output_file: str | None = None,
         session: str | None = None,
@@ -316,11 +324,11 @@ def register_quick_report_tools(mcp: FastMCP) -> None:
         """Execute a transaction, fill the selection screen, press F8, return the result.
 
         Args:
-            tcode: SAP transaction code (e.g. "VA05", "ME2M", "FBL1N").
+            tcode: SAP transaction code (e.g. "SM12", "SA38").
             fields: Label (or technical name) to value pairs for the input fields of the selection screen.
             checkboxes: Label to checked pairs for checkboxes of the selection screen.
             radios: Label to True pairs for radio buttons to select (a radio button cannot be unselected).
-            max_rows: Maximum rows (or list lines) to read from the result. Must be >= 1.
+            max_rows: Maximum rows (or list lines) to read from the result. Between 1 and 1000.
             post_f8_keys: Keys to press after F8 to answer popups (e.g. ["Enter"], the default button), at most 3.
                 Each key is only pressed while a popup is open.
             output_file: If provided, write the result as JSON to this file (inside the output directory).

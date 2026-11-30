@@ -40,7 +40,7 @@ class QuickReportResult(ToolResult):
     )
     report_executed: bool = Field(
         default=False,
-        description="True once F8 was sent: the report may have run (and posted or changed data) even if "
-        "success is false, so do not retry such a call blindly",
+        description="False only if F8 provably was not sent. True means the report may have run (and posted or changed "
+        "data), also if success is false, so do not retry such a call blindly",
     )
     warnings: list[str] = Field(default_factory=list, description="Non-fatal warnings from the pipeline")
