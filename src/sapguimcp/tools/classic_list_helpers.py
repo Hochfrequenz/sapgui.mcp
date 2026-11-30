@@ -25,6 +25,7 @@ _POSITIONED = re.compile(r"/(lbl|chk)\[(\d+),(\d+)\]$")
 # Pages overlap by this many lines: the page size also counts lines that are no data (the list header), so stepping by
 # the full page size could skip lines. Lines are keyed by their absolute row, so the overlap costs nothing.
 _PAGE_OVERLAP = 4
+_H_OVERLAP = 25  # columns two horizontal slices share, so that no label falls between them
 
 
 def _scroll_positions(maximum: int, page_size: int) -> list[int]:
@@ -175,7 +176,80 @@ def _fixed_header_rows(first_page: dict[int, str], scrolled_page: dict[int, str]
     return fixed
 
 
-def read_classic_list_lines(session: Any, max_lines: int) -> list[str]:
+def _horizontally_fixed_labels(slices: list[dict[int, dict[int, str]]]) -> dict[int, dict[int, str]]:
+    """The labels that do not scroll horizontally, by row and screen column: the list header (title line, selection
+    summary) and fixed left key columns (``SET LEFT SCROLL-BOUNDARY`` / ``NO-SCROLLING``).
+
+    SAP GUI keeps them in place while the rest of the list scrolls, so the same label (same column, same text) is
+    on screen in every slice (live-checked on the job overview, where the job name column and the header stay while
+    the other columns scroll). Counting each slice's copy of such a label as a part of a wider line would repeat its
+    text. A scrolling label cannot read the same in every slice, except a uniform character run that reaches the
+    right edge of what is shown (e.g. a line of dashes): that one is not taken for a fixed label.
+    """
+    if len(slices) < 2:
+        return {}
+    # the window width is not the scrollbar's page size (live: 11 on a list in a window of ~60 columns): take the
+    # right edge of the widest label seen
+    edge = max(
+        (column + len(text) for one in slices for cells in one.values() for column, text in cells.items()), default=0
+    )
+    fixed: dict[int, dict[int, str]] = {}
+    for row, cells in slices[0].items():
+        for column, text in cells.items():
+            stripped = text.strip()
+            if not stripped or any(other.get(row, {}).get(column) != text for other in slices[1:]):
+                continue
+            if column + len(text) >= edge and len(stripped) > 1 and len(set(stripped)) == 1:
+                continue
+            fixed.setdefault(row, {})[column] = text
+    return fixed
+
+
+def _labels_across_width(usr: Any) -> dict[int, dict[int, str]]:
+    """The labels of the screen by row and *absolute* column, also those right of the window (one slice per step).
+
+    SAP GUI shows a window-sized part of a list: a label that reaches over the window edge holds only its visible
+    part. The horizontal scrollbar is moved over the list in overlapping slices; a label of a slice starts at the
+    slice's scroll position plus its column, and the parts of one label seen in several slices are put together.
+    Labels that do not scroll (the list header, fixed left key columns) are read once, at their screen column.
+    The scrollbar is reset afterwards. A list that fits the window is read as it is.
+    """
+    scrollbar = getattr(usr, "horizontal_scrollbar", None)
+    maximum = max(int(scrollbar.maximum), 0) if scrollbar is not None else 0
+    if scrollbar is None or maximum == 0:
+        return _cells(usr)[0]
+    page_size = max(int(scrollbar.page_size), 1)
+    step = max(page_size - _H_OVERLAP, page_size // 2, 1)
+    slices: list[tuple[int, dict[int, dict[int, str]]]] = []
+    try:
+        for wanted in dict.fromkeys([0, *range(step, maximum + 1, step), maximum]):
+            scrollbar.position = wanted
+            slices.append((int(scrollbar.position), _cells(usr)[0]))  # SAP clamps: use where it really is
+    finally:
+        try:
+            scrollbar.position = 0
+        except Exception:  # pylint: disable=broad-exception-caught
+            logger.debug("Could not reset the horizontal scrollbar of the classic list", exc_info=True)
+    fixed = _horizontally_fixed_labels([cells for _, cells in slices])
+    parts: dict[int, list[tuple[int, str]]] = {}
+    for offset, cells_by_row in slices:
+        for row, cells in cells_by_row.items():
+            moving = {column: text for column, text in cells.items() if column not in fixed.get(row, {})}
+            parts.setdefault(row, []).extend((offset + column, text) for column, text in moving.items())
+    labels: dict[int, dict[int, str]] = {}
+    for row, pieces in parts.items():
+        merged: list[tuple[int, str]] = []
+        for start, text in sorted(pieces, key=lambda piece: piece[0]):
+            if merged and start < merged[-1][0] + len(merged[-1][1]):  # overlaps the label before: the same label
+                first, joined = merged[-1]
+                merged[-1] = (first, joined + text[first + len(joined) - start :])
+            else:
+                merged.append((start, text))
+        labels[row] = {**dict(merged), **fixed.get(row, {})}
+    return labels
+
+
+def read_classic_list_lines(session: Any, max_lines: int, wide: bool = False) -> list[str]:
     """Read the text of the classic list on screen line by line (COM thread): the cells of a line joined by a space.
 
     A list taller than the window is read page by page with the vertical scrollbar, which is reset afterwards.
@@ -196,7 +270,7 @@ def read_classic_list_lines(session: Any, max_lines: int) -> list[str]:
             if scrollbar is not None and maximum > 0:
                 scrollbar.position = wanted
             offset = int(scrollbar.position) if scrollbar is not None and maximum > 0 else 0
-            labels, _checkboxes = _cells(usr)
+            labels = _labels_across_width(usr) if wide else _cells(usr)[0]
             page = {
                 row: " ".join(cells[column].strip() for column in sorted(cells) if cells[column].strip())
                 for row, cells in labels.items()
