@@ -176,34 +176,32 @@ def _fixed_header_rows(first_page: dict[int, str], scrolled_page: dict[int, str]
     return fixed
 
 
-def _horizontally_fixed_rows(slices: list[dict[int, dict[int, str]]]) -> set[int]:
-    """The rows at the top of the window that do not scroll horizontally: the list header, e.g. the title line.
+def _horizontally_fixed_labels(slices: list[dict[int, dict[int, str]]]) -> dict[int, dict[int, str]]:
+    """The labels that do not scroll horizontally, by row and screen column: the list header (title line, selection
+    summary) and fixed left key columns (``SET LEFT SCROLL-BOUNDARY`` / ``NO-SCROLLING``).
 
-    SAP GUI keeps them in place while the list scrolls, so their ``lbl[col,row]`` ids do not change from slice to
-    slice (live-checked on SM37 and a WRITE list). Counting each slice's copy of such a row as a part of a wider line
-    would repeat its text. They are the leading rows that read identically in every slice. A row with a uniform
-    character run that reaches the right edge of what is shown (e.g. a line of dashes) is not taken for one: only
-    such a text, periodic with the scroll step, can look the same in every slice while it does scroll. A title that
-    reaches the edge is still a fixed row.
+    SAP GUI keeps them in place while the rest of the list scrolls, so the same label (same column, same text) is
+    on screen in every slice (live-checked on the job overview, where the job name column and the header stay while
+    the other columns scroll). Counting each slice's copy of such a label as a part of a wider line would repeat its
+    text. A scrolling label cannot read the same in every slice, except a uniform character run that reaches the
+    right edge of what is shown (e.g. a line of dashes): that one is not taken for a fixed label.
     """
-    fixed: set[int] = set()
     if len(slices) < 2:
-        return fixed
+        return {}
     # the window width is not the scrollbar's page size (live: 11 on a list in a window of ~60 columns): take the
     # right edge of the widest label seen
     edge = max(
         (column + len(text) for one in slices for cells in one.values() for column, text in cells.items()), default=0
     )
-    for row in sorted(set().union(*slices)):
-        cells = slices[0].get(row, {})
-        same = all(other.get(row, {}) == cells for other in slices[1:])
-        uniform_to_edge = any(
-            column + len(text) >= edge and len(text.strip()) > 1 and len(set(text.strip())) == 1
-            for column, text in cells.items()
-        )
-        if not (same and cells and not uniform_to_edge):
-            break
-        fixed.add(row)
+    fixed: dict[int, dict[int, str]] = {}
+    for row, cells in slices[0].items():
+        for column, text in cells.items():
+            stripped = text.strip()
+            if not stripped or any(other.get(row, {}).get(column) != text for other in slices[1:]):
+                continue
+            if column + len(text) >= edge and len(stripped) > 1 and len(set(stripped)) == 1:
+                continue
+            fixed.setdefault(row, {})[column] = text
     return fixed
 
 
@@ -213,11 +211,8 @@ def _labels_across_width(usr: Any) -> dict[int, dict[int, str]]:
     SAP GUI shows a window-sized part of a list: a label that reaches over the window edge holds only its visible
     part. The horizontal scrollbar is moved over the list in overlapping slices; a label of a slice starts at the
     slice's scroll position plus its column, and the parts of one label seen in several slices are put together.
+    Labels that do not scroll (the list header, fixed left key columns) are read once, at their screen column.
     The scrollbar is reset afterwards. A list that fits the window is read as it is.
-
-    Limit: rows at the top that do not scroll horizontally (the list header) are recognised and read once, but a
-    list with fixed left key columns (``SET LEFT SCROLL-BOUNDARY`` / ``NO-SCROLLING``) still repeats those columns
-    in every slice of a data row; detecting that per label is a follow-up.
     """
     scrollbar = getattr(usr, "horizontal_scrollbar", None)
     maximum = max(int(scrollbar.maximum), 0) if scrollbar is not None else 0
@@ -225,26 +220,24 @@ def _labels_across_width(usr: Any) -> dict[int, dict[int, str]]:
         return _cells(usr)[0]
     page_size = max(int(scrollbar.page_size), 1)
     step = max(page_size - _H_OVERLAP, page_size // 2, 1)
-    parts: dict[int, list[tuple[int, str]]] = {}
-    slices: list[dict[int, dict[int, str]]] = []
+    slices: list[tuple[int, dict[int, dict[int, str]]]] = []
     try:
         for wanted in dict.fromkeys([0, *range(step, maximum + 1, step), maximum]):
             scrollbar.position = wanted
-            offset = int(scrollbar.position)  # SAP clamps: use where it really is
-            slices.append(_cells(usr)[0])
-            for row, cells in slices[-1].items():
-                parts.setdefault(row, []).extend((offset + column, text) for column, text in cells.items())
+            slices.append((int(scrollbar.position), _cells(usr)[0]))  # SAP clamps: use where it really is
     finally:
         try:
             scrollbar.position = 0
         except Exception:  # pylint: disable=broad-exception-caught
             logger.debug("Could not reset the horizontal scrollbar of the classic list", exc_info=True)
-    fixed = _horizontally_fixed_rows(slices)
+    fixed = _horizontally_fixed_labels([cells for _, cells in slices])
+    parts: dict[int, list[tuple[int, str]]] = {}
+    for offset, cells_by_row in slices:
+        for row, cells in cells_by_row.items():
+            moving = {column: text for column, text in cells.items() if column not in fixed.get(row, {})}
+            parts.setdefault(row, []).extend((offset + column, text) for column, text in moving.items())
     labels: dict[int, dict[int, str]] = {}
     for row, pieces in parts.items():
-        if row in fixed:  # the same labels in every slice: read them once, at their screen position
-            labels[row] = dict(slices[0][row])
-            continue
         merged: list[tuple[int, str]] = []
         for start, text in sorted(pieces, key=lambda piece: piece[0]):
             if merged and start < merged[-1][0] + len(merged[-1][1]):  # overlaps the label before: the same label
@@ -252,7 +245,7 @@ def _labels_across_width(usr: Any) -> dict[int, dict[int, str]]:
                 merged[-1] = (first, joined + text[first + len(joined) - start :])
             else:
                 merged.append((start, text))
-        labels[row] = dict(merged)
+        labels[row] = {**dict(merged), **fixed.get(row, {})}
     return labels
 
 

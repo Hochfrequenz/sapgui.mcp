@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from sapguimcp.tools.classic_list_helpers import (
-    _horizontally_fixed_rows,
+    _horizontally_fixed_labels,
     read_classic_list_lines,
     read_classic_list_table,
     select_first_classic_list_entry,
@@ -371,25 +371,46 @@ def test_a_list_header_that_does_not_scroll_horizontally_is_read_once() -> None:
     assert lines == ["Report title 1", "data " + "x" * 80]
 
 
-def test_a_scrolling_line_of_dashes_at_the_top_is_not_a_fixed_row() -> None:
+def test_a_scrolling_line_of_dashes_at_the_top_is_not_a_fixed_label() -> None:
     """A uniform run that reaches the edge reads the same in every slice although it scrolls."""
     slices = [{0: {0: "-" * 40}, 1: {0: "title"}}, {0: {0: "-" * 40}, 1: {0: "title"}}]
-    assert _horizontally_fixed_rows(slices) == set()
+    assert _horizontally_fixed_labels(slices) == {1: {0: "title"}}
 
 
-def test_a_fixed_title_that_reaches_the_edge_is_a_fixed_row() -> None:
+def test_a_fixed_title_that_reaches_the_edge_is_fixed() -> None:
     slices = [
         {0: {0: "Report title", 20: "30.11.2026  1"}, 2: {0: "data " + "x" * 12}},
         {0: {0: "Report title", 20: "30.11.2026  1"}, 2: {0: "x" * 17}},
     ]
-    assert _horizontally_fixed_rows(slices) == {0}
+    assert _horizontally_fixed_labels(slices) == {0: {0: "Report title", 20: "30.11.2026  1"}}
 
 
-def test_a_row_whose_labels_change_between_slices_is_not_fixed() -> None:
-    slices = [{0: {0: "Title"}, 1: {0: "abc", 10: "def"}}, {0: {0: "Title"}, 1: {0: "def", 10: "ghi"}}]
-    assert _horizontally_fixed_rows(slices) == {0}
+def test_labels_that_change_between_slices_are_not_fixed_but_a_key_column_in_the_same_row_is() -> None:
+    slices = [{0: {0: "Title"}, 1: {0: "KEY", 10: "def"}}, {0: {0: "Title"}, 1: {0: "KEY", 10: "ghi"}}]
+    assert _horizontally_fixed_labels(slices) == {0: {0: "Title"}, 1: {0: "KEY"}}
 
 
-def test_a_blank_row_between_two_fixed_rows_does_not_end_the_fixed_rows() -> None:
+def test_blank_rows_between_fixed_rows_do_not_matter() -> None:
     slices = [{0: {0: "Title"}, 2: {0: "Selection"}, 4: {0: "a"}}, {0: {0: "Title"}, 2: {0: "Selection"}, 4: {0: "b"}}]
-    assert _horizontally_fixed_rows(slices) == {0, 2}
+    assert _horizontally_fixed_labels(slices) == {0: {0: "Title"}, 2: {0: "Selection"}}
+
+
+def test_a_fixed_left_key_column_is_read_once_while_the_other_columns_are_stitched() -> None:
+    """SET LEFT SCROLL-BOUNDARY: the key column stays on screen and must not be repeated per slice."""
+
+    class _KeyColumnUsr(_WideUsr):
+        def dump_tree(self) -> list[Any]:
+            left = self.horizontal_scrollbar.position
+            elements = [_label(0, 0, "KEY1"), _label(0, 1, "TOTAL")]
+            for row, labels in self._rows.items():
+                for start, text in labels:
+                    first = max(start, left + 6)  # the scrolling area starts right of the fixed key column
+                    visible = text[first - start : left + self._width - start]
+                    if visible:
+                        elements.append(_label(first - left, row, visible))
+            return elements
+
+    rows = {0: [(10, "col-a"), (60, "col-b")], 1: [(10, "1"), (60, "29")]}
+    usr = _KeyColumnUsr(rows, width=40, total=100)
+    lines = read_classic_list_lines(_session(usr), 100, wide=True)  # type: ignore[arg-type]
+    assert lines == ["KEY1 col-a col-b", "TOTAL 1 29"]
