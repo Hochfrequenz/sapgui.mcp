@@ -181,9 +181,10 @@ def _horizontally_fixed_rows(slices: list[dict[int, dict[int, str]]]) -> set[int
 
     SAP GUI keeps them in place while the list scrolls, so their ``lbl[col,row]`` ids do not change from slice to
     slice (live-checked on SM37 and a WRITE list). Counting each slice's copy of such a row as a part of a wider line
-    would repeat its text. They are the leading rows that read identically in every slice. A row with a label that
-    reaches the right edge of what is shown is not taken for one: a long
-    uniform text (e.g. a line of dashes) looks the same when shifted.
+    would repeat its text. They are the leading rows that read identically in every slice. A row with a uniform
+    character run that reaches the right edge of what is shown (e.g. a line of dashes) is not taken for one: only
+    such a text, periodic with the scroll step, can look the same in every slice while it does scroll. A title that
+    reaches the edge is still a fixed row.
     """
     fixed: set[int] = set()
     if len(slices) < 2:
@@ -196,8 +197,11 @@ def _horizontally_fixed_rows(slices: list[dict[int, dict[int, str]]]) -> set[int
     for row in sorted(set().union(*slices)):
         cells = slices[0].get(row, {})
         same = all(other.get(row, {}) == cells for other in slices[1:])
-        touches_edge = any(column + len(text) >= edge for column, text in cells.items())
-        if not (same and cells and not touches_edge):
+        uniform_to_edge = any(
+            column + len(text) >= edge and len(text.strip()) > 1 and len(set(text.strip())) == 1
+            for column, text in cells.items()
+        )
+        if not (same and cells and not uniform_to_edge):
             break
         fixed.add(row)
     return fixed
@@ -210,6 +214,10 @@ def _labels_across_width(usr: Any) -> dict[int, dict[int, str]]:
     part. The horizontal scrollbar is moved over the list in overlapping slices; a label of a slice starts at the
     slice's scroll position plus its column, and the parts of one label seen in several slices are put together.
     The scrollbar is reset afterwards. A list that fits the window is read as it is.
+
+    Limit: rows at the top that do not scroll horizontally (the list header) are recognised and read once, but a
+    list with fixed left key columns (``SET LEFT SCROLL-BOUNDARY`` / ``NO-SCROLLING``) still repeats those columns
+    in every slice of a data row; detecting that per label is a follow-up.
     """
     scrollbar = getattr(usr, "horizontal_scrollbar", None)
     maximum = max(int(scrollbar.maximum), 0) if scrollbar is not None else 0

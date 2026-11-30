@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from sapguimcp.tools.classic_list_helpers import (
+    _horizontally_fixed_rows,
     read_classic_list_lines,
     read_classic_list_table,
     select_first_classic_list_entry,
@@ -368,3 +369,27 @@ def test_a_list_header_that_does_not_scroll_horizontally_is_read_once() -> None:
     usr = _WideUsr(rows, width=40, total=120, fixed=fixed)
     lines = read_classic_list_lines(_session(usr), 100, wide=True)  # type: ignore[arg-type]
     assert lines == ["Report title 1", "data " + "x" * 80]
+
+
+def test_a_scrolling_line_of_dashes_at_the_top_is_not_a_fixed_row() -> None:
+    """A uniform run that reaches the edge reads the same in every slice although it scrolls."""
+    slices = [{0: {0: "-" * 40}, 1: {0: "title"}}, {0: {0: "-" * 40}, 1: {0: "title"}}]
+    assert _horizontally_fixed_rows(slices) == set()
+
+
+def test_a_fixed_title_that_reaches_the_edge_is_a_fixed_row() -> None:
+    slices = [
+        {0: {0: "Report title", 20: "30.11.2026  1"}, 2: {0: "data " + "x" * 12}},
+        {0: {0: "Report title", 20: "30.11.2026  1"}, 2: {0: "x" * 17}},
+    ]
+    assert _horizontally_fixed_rows(slices) == {0}
+
+
+def test_a_row_whose_labels_change_between_slices_is_not_fixed() -> None:
+    slices = [{0: {0: "Title"}, 1: {0: "abc", 10: "def"}}, {0: {0: "Title"}, 1: {0: "def", 10: "ghi"}}]
+    assert _horizontally_fixed_rows(slices) == {0}
+
+
+def test_a_blank_row_between_two_fixed_rows_does_not_end_the_fixed_rows() -> None:
+    slices = [{0: {0: "Title"}, 2: {0: "Selection"}, 4: {0: "a"}}, {0: {0: "Title"}, 2: {0: "Selection"}, 4: {0: "b"}}]
+    assert _horizontally_fixed_rows(slices) == {0, 2}

@@ -216,7 +216,7 @@ async def _execute_quick_report(  # noqa: PLR0911  # pylint: disable=too-many-ar
             # press_key also fails when only its read-back of the window failed after the key went out, so F8 may
             # have run: report_executed stays True and the caller must not retry blindly.
             return QuickReportResult.failure(
-                error=f"F8 was pressed but the call failed ({pressed.error}); the report may have run",
+                error=f"F8 may have been sent but the call failed ({pressed.error}); the report may have run",
                 tcode=tcode,
                 screen_type=ScreenClassification.ERROR,
                 report_executed=True,

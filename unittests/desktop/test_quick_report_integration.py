@@ -64,7 +64,8 @@ async def test_quick_report_does_not_press_f8_when_a_field_is_missing(backend):
 async def test_quick_report_reads_a_classic_list(backend):
     """SA38 runs the test report, which WRITEs one line: the result is a classic list holding that line.
 
-    The report's text differs between systems (see docs/SAP_TEST_PREREQUISITES.md), so either text is accepted.
+    The S/4 test report currently prints a different text than the documented one (docs/SAP_TEST_PREREQUISITES.md),
+    so both texts are accepted.
     """
     result = await _execute_quick_report(backend, tcode="SA38", fields={"RS38M-PROGRAMM": TEST_REPORT})
     try:
@@ -131,16 +132,23 @@ async def test_quick_report_reads_a_classic_list_wider_than_the_window(backend):
             narrow = await backend.com.run(lambda s=session: read_classic_list_lines(s, 50, wide=False))
             # The list header keeps its screen position while the list scrolls: it must be read once, not once per
             # horizontal slice ("von :von :von :").
-            for wide_line, narrow_line in zip(result.list_lines[:3], narrow[:3], strict=False):
-                assert wide_line.startswith(narrow_line), (wide_line, narrow_line)
-                assert len(wide_line) <= len(narrow_line) + maximum + 5, (wide_line, narrow_line)
+            assert len(result.list_lines) == len(narrow), (len(result.list_lines), len(narrow))
+            for wide_line, narrow_line in zip(result.list_lines, narrow, strict=True):
+                assert wide_line.startswith(narrow_line[:20]), (wide_line, narrow_line)
+            for wide_line, narrow_line in zip(result.list_lines[:3], narrow[:3], strict=True):
+                # header rows only: a data row may hold the same value in a column right of the window as well
+                for word in {w for w in narrow_line.split() if len(w) >= 4}:
+                    assert wide_line.count(word) <= narrow_line.count(word), (word, wide_line, narrow_line)
+            window_width = max(len(line) for line in narrow)
+            for wide_line, narrow_line in zip(result.list_lines[:3], narrow[:3], strict=True):
+                if len(narrow_line) < window_width - 5:  # ends before the window edge: nothing is cut
+                    assert wide_line == narrow_line, (wide_line, narrow_line)
             assert max(map(len, result.list_lines)) >= max(map(len, narrow))
-            right_labels = await backend.com.run(lambda s=session: _labels_at_right_end(s))
+            right_labels = [
+                label for label in await backend.com.run(lambda s=session: _labels_at_right_end(s)) if len(label) >= 3
+            ]
             joined = " ".join(result.list_lines)
-            assert not right_labels or any(label in joined for label in right_labels), (
-                right_labels[:5],
-                result.list_lines[:5],
-            )
+            assert all(label in joined for label in right_labels), (right_labels[:5], result.list_lines[:5])
             return
         finally:
             await go_home(backend)
