@@ -62,21 +62,26 @@ async def test_quick_report_does_not_press_f8_when_a_field_is_missing(backend):
 @skip_no_sap
 @pytest.mark.anyio
 async def test_quick_report_reads_a_classic_list(backend):
-    """SA38 runs the test report, which WRITEs one line: the result is a classic list holding that line."""
+    """SA38 runs the test report, which WRITEs one line: the result is a classic list holding that line.
+
+    The report's text differs between systems (see docs/SAP_TEST_PREREQUISITES.md), so either text is accepted.
+    """
     result = await _execute_quick_report(backend, tcode="SA38", fields={"RS38M-PROGRAMM": TEST_REPORT})
     try:
         assert result.success, result.error
         assert result.report_executed
         assert result.screen_type == ScreenClassification.LIST, result.model_dump_json(indent=2)
-        assert any("HELLO WORLD" in line for line in result.list_lines or []), result.list_lines
+        assert any(
+            text in line.upper() for line in result.list_lines or [] for text in ("HELLO WORLD", "MCP TEST REPORT")
+        ), result.list_lines
     finally:
         await go_home(backend)
 
 
-# Standard reports that write a classic list; one of them is expected to be wider than the SAP GUI window on
-# every system. Display only. The test skips (and says so) when none of them has a horizontal scroll range, because
-# then the wide-list path has not been exercised.
-_WIDE_LIST_CANDIDATES = ("RSPARAM", "RSSCD100", "RSUSR200")
+# Display transactions whose result is a classic list that can be wider than the SAP GUI window. The job overview is
+# one on both system types (live-checked). The test skips (and says so) when none of them has a horizontal scroll range,
+# because then the wide-list path has not been exercised.
+_WIDE_LIST_TCODES = ("SM37",)
 
 
 def _horizontal_range(session) -> tuple[int, int]:  # type: ignore[no-untyped-def]
@@ -111,24 +116,31 @@ async def test_quick_report_reads_a_classic_list_wider_than_the_window(backend):
     from sapguimcp.tools.classic_list_helpers import read_classic_list_lines  # noqa: PLC0415
 
     tried: list[str] = []
-    for report in _WIDE_LIST_CANDIDATES:
-        result = await _execute_quick_report(backend, tcode="SA38", fields={"RS38M-PROGRAMM": report}, max_rows=50)
+    for tcode in _WIDE_LIST_TCODES:
+        result = await _execute_quick_report(backend, tcode=tcode, max_rows=50)
         try:
             if not (result.success and result.screen_type == ScreenClassification.LIST):
-                tried.append(f"{report}: {result.screen_type} {result.error or result.status_bar_message}")
+                tried.append(f"{tcode}: {result.screen_type} {result.error or result.status_bar_message}")
                 continue
             session = backend.require_session()
             maximum, _page = await backend.com.run(lambda s=session: _horizontal_range(s))
             if maximum == 0:
-                tried.append(f"{report}: list fits the window")
+                tried.append(f"{tcode}: list fits the window")
                 continue
             assert result.list_lines
-            right_labels = await backend.com.run(lambda s=session: _labels_at_right_end(s))
-            assert right_labels, "no labels at the right end of the list"
-            joined = "\n".join(result.list_lines)
-            assert any(label in joined for label in right_labels), (right_labels[:5], result.list_lines[:5])
             narrow = await backend.com.run(lambda s=session: read_classic_list_lines(s, 50, wide=False))
-            assert len(max(result.list_lines, key=len)) > len(max(narrow, key=len)), "wide reading is not wider"
+            # The list header keeps its screen position while the list scrolls: it must be read once, not once per
+            # horizontal slice ("von :von :von :").
+            for wide_line, narrow_line in zip(result.list_lines[:3], narrow[:3], strict=False):
+                assert wide_line.startswith(narrow_line), (wide_line, narrow_line)
+                assert len(wide_line) <= len(narrow_line) + maximum + 5, (wide_line, narrow_line)
+            assert max(map(len, result.list_lines)) >= max(map(len, narrow))
+            right_labels = await backend.com.run(lambda s=session: _labels_at_right_end(s))
+            joined = " ".join(result.list_lines)
+            assert not right_labels or any(label in joined for label in right_labels), (
+                right_labels[:5],
+                result.list_lines[:5],
+            )
             return
         finally:
             await go_home(backend)

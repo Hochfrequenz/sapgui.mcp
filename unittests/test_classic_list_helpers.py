@@ -314,15 +314,22 @@ def test_list_lines_that_repeat_further_down_are_no_header() -> None:
 class _WideUsr:
     """A list wider than its window: ``rows`` maps a row to its labels as (absolute column, text)."""
 
-    def __init__(self, rows: dict[int, list[tuple[int, str]]], width: int, total: int) -> None:
+    def __init__(
+        self,
+        rows: dict[int, list[tuple[int, str]]],
+        width: int,
+        total: int,
+        fixed: dict[int, list[tuple[int, str]]] | None = None,
+    ) -> None:
         self._rows = rows
+        self._fixed = fixed or {}  # list header rows: they stay in place when the list scrolls horizontally
         self._width = width
         self.horizontal_scrollbar = _Scrollbar(maximum=total - width, page_size=width)
         self.vertical_scrollbar = None
 
     def dump_tree(self) -> list[Any]:
         left = self.horizontal_scrollbar.position
-        elements = []
+        elements = [_label(start, row, text) for row, labels in self._fixed.items() for start, text in labels]
         for row, labels in self._rows.items():
             for start, text in labels:
                 first = max(start, left)
@@ -352,3 +359,12 @@ def test_lines_wider_than_the_window_are_stitched_from_horizontal_slices() -> No
 def test_lines_are_read_in_the_window_only_unless_wide_is_asked_for() -> None:
     usr = _WideUsr({0: [(0, "a" * 100)]}, width=40, total=100)
     assert read_classic_list_lines(_session(usr), 100) == ["a" * 40]  # type: ignore[arg-type]
+
+
+def test_a_list_header_that_does_not_scroll_horizontally_is_read_once() -> None:
+    """The title line keeps its screen position while the list scrolls (live-checked): it must not be repeated."""
+    fixed = {0: [(0, "Report title"), (30, "1")]}
+    rows = {2: [(0, "data " + "x" * 80)]}
+    usr = _WideUsr(rows, width=40, total=120, fixed=fixed)
+    lines = read_classic_list_lines(_session(usr), 100, wide=True)  # type: ignore[arg-type]
+    assert lines == ["Report title 1", "data " + "x" * 80]
