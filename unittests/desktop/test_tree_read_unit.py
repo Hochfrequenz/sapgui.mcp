@@ -427,3 +427,19 @@ def test_root_key_beyond_scan_ceiling_that_exists_is_accepted(monkeypatch: pytes
     tree = FakeTree("wnd[0]/shellcont/shell", simple_nodes())
     result = _read(dock(tree), root_key="          5")  # the 5th node is past the 3-key prefix
     assert result["scan_limit_hit"] is True
+
+
+def test_root_key_beyond_scan_ceiling_in_a_column_tree_with_empty_labels_is_accepted(monkeypatch: pytest.MonkeyPatch):
+    """Column trees (SPRO IMG) keep GetNodeTextByKey empty; the existence probe must use the TEXT item too."""
+    monkeypatch.setattr(_tree_helpers, "MAX_SCAN_NODES", 2)
+    nodes = [
+        N("R1", "", expandable=True, expanded=True, items={"TEXT": "One"}),
+        N("R2", "", expandable=True, expanded=True, items={"TEXT": "Two"}),
+        N("R3", "", expandable=True, expanded=True, items={"TEXT": "Three"}),
+        N("C3", "", parent="R3", items={"TEXT": "Child of three"}),
+    ]
+    tree = FakeTree("wnd[0]/usr/tree", nodes, tree_type=2, columns={"TEXT": ""})
+    session = FakeSession({"wnd[0]": [tree]})
+    assert _read(session, root_key="R3")["scan_limit_hit"] is True
+    with pytest.raises(ValueError, match="not found"):
+        _read(session, root_key="NO_SUCH")

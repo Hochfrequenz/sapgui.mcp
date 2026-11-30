@@ -281,10 +281,12 @@ def read_tree(  # pylint: disable=too-many-locals
             f"column {column!r} is not a column of tree {resolved_id!r} (type {tree_type}); "
             f"available columns: {[c['name'] for c in columns]}"
         )
+    reader = _TreeReader(tree, resolved_id)
     if root_key is not None and root_key not in keys:
         # Beyond the scan prefix the key cannot be listed; ask the control whether it exists at all.
         # SAP GUI returns "" (not an error) for an unknown key, so None and "" both mean "unknown".
-        beyond_prefix = total_nodes > len(keys) and _try(tree.GetNodeTextByKey, root_key) not in (None, "")
+        # The reader's label logic is used: column trees keep the node label empty and put it in "TEXT".
+        beyond_prefix = total_nodes > len(keys) and _try(reader.text, root_key) not in (None, "")
         if not beyond_prefix:
             raise ValueError(
                 f"root_key {root_key!r} not found among the loaded nodes of tree {resolved_id!r}; "
@@ -292,7 +294,6 @@ def read_tree(  # pylint: disable=too-many-locals
             )
 
     scan_limit_hit = total_nodes > len(keys)
-    reader = _TreeReader(tree, resolved_id)
     needle = search.casefold() if search is not None else None
 
     nodes: list[dict[str, Any]] = []
