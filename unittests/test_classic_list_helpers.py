@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from sapguimcp.tools.classic_list_helpers import (
+    _horizontally_fixed_labels,
     read_classic_list_lines,
     read_classic_list_table,
     select_first_classic_list_entry,
@@ -309,3 +310,107 @@ def test_list_lines_that_repeat_further_down_are_no_header() -> None:
     # 5 rows on screen, a page of 8: the second page starts 4 lines down, where "-----" recurs
     lines = read_classic_list_lines(_session(_Usr(pages, _Scrollbar(maximum=5, page_size=8))), 100)
     assert lines == texts
+
+
+class _WideUsr:
+    """A list wider than its window: ``rows`` maps a row to its labels as (absolute column, text)."""
+
+    def __init__(
+        self,
+        rows: dict[int, list[tuple[int, str]]],
+        width: int,
+        total: int,
+        fixed: dict[int, list[tuple[int, str]]] | None = None,
+    ) -> None:
+        self._rows = rows
+        self._fixed = fixed or {}  # list header rows: they stay in place when the list scrolls horizontally
+        self._width = width
+        self.horizontal_scrollbar = _Scrollbar(maximum=total - width, page_size=width)
+        self.vertical_scrollbar = None
+
+    def dump_tree(self) -> list[Any]:
+        left = self.horizontal_scrollbar.position
+        elements = [_label(start, row, text) for row, labels in self._fixed.items() for start, text in labels]
+        for row, labels in self._rows.items():
+            for start, text in labels:
+                first = max(start, left)
+                visible = text[first - start : left + self._width - start]
+                if visible:
+                    elements.append(_label(first - left, row, visible))
+        return elements
+
+
+def test_lines_wider_than_the_window_are_stitched_from_horizontal_slices() -> None:
+    long_text = "".join(str(i % 10) for i in range(100))
+    rows = {
+        0: [(0, "Title"), (100, "right of the first slice")],  # a label that only starts beyond the window
+        1: [(0, long_text), (100, "tail")],  # touching labels stay two labels
+        2: [(0, "short"), (30, "x" * 60)],  # the second label reaches over the window edge
+    }
+    usr = _WideUsr(rows, width=40, total=200)
+    lines = read_classic_list_lines(_session(usr), 100, wide=True)  # type: ignore[arg-type]
+    assert lines == [
+        "Title right of the first slice",
+        f"{long_text} tail",
+        f"short {'x' * 60}",
+    ]
+    assert usr.horizontal_scrollbar.position == 0
+
+
+def test_lines_are_read_in_the_window_only_unless_wide_is_asked_for() -> None:
+    usr = _WideUsr({0: [(0, "a" * 100)]}, width=40, total=100)
+    assert read_classic_list_lines(_session(usr), 100) == ["a" * 40]  # type: ignore[arg-type]
+
+
+def test_a_list_header_that_does_not_scroll_horizontally_is_read_once() -> None:
+    """The title line keeps its screen position while the list scrolls (live-checked): it must not be repeated."""
+    fixed = {0: [(0, "Report title"), (30, "1")]}
+    rows = {2: [(0, "data " + "x" * 80)]}
+    usr = _WideUsr(rows, width=40, total=120, fixed=fixed)
+    lines = read_classic_list_lines(_session(usr), 100, wide=True)  # type: ignore[arg-type]
+    assert lines == ["Report title 1", "data " + "x" * 80]
+
+
+def test_a_scrolling_line_of_dashes_at_the_top_is_not_a_fixed_label() -> None:
+    """A uniform run that reaches the edge reads the same in every slice although it scrolls."""
+    slices = [{0: {0: "-" * 40}, 1: {0: "title"}}, {0: {0: "-" * 40}, 1: {0: "title"}}]
+    assert _horizontally_fixed_labels(slices) == {1: {0: "title"}}
+
+
+def test_a_fixed_title_that_reaches_the_edge_is_fixed() -> None:
+    slices = [
+        {0: {0: "Report title", 20: "30.11.2026  1"}, 2: {0: "data " + "x" * 12}},
+        {0: {0: "Report title", 20: "30.11.2026  1"}, 2: {0: "x" * 17}},
+    ]
+    assert _horizontally_fixed_labels(slices) == {0: {0: "Report title", 20: "30.11.2026  1"}}
+
+
+def test_labels_that_change_between_slices_are_not_fixed_but_a_key_column_in_the_same_row_is() -> None:
+    slices = [{0: {0: "Title"}, 1: {0: "KEY", 10: "def"}}, {0: {0: "Title"}, 1: {0: "KEY", 10: "ghi"}}]
+    assert _horizontally_fixed_labels(slices) == {0: {0: "Title"}, 1: {0: "KEY"}}
+
+
+def test_blank_rows_between_fixed_rows_do_not_matter() -> None:
+    slices = [{0: {0: "Title"}, 2: {0: "Selection"}, 4: {0: "a"}}, {0: {0: "Title"}, 2: {0: "Selection"}, 4: {0: "b"}}]
+    assert _horizontally_fixed_labels(slices) == {0: {0: "Title"}, 2: {0: "Selection"}}
+
+
+def test_a_fixed_left_key_column_is_read_once_while_the_other_columns_are_stitched() -> None:
+    """SET LEFT SCROLL-BOUNDARY: the key column stays on screen and must not be repeated per slice."""
+
+    class _KeyColumnUsr(_WideUsr):
+        def dump_tree(self) -> list[Any]:
+            left = self.horizontal_scrollbar.position
+            elements = [_label(0, 0, "KEY1"), _label(0, 1, "TOTAL")]
+            for row, labels in self._rows.items():
+                for start, text in labels:
+                    first = max(start, left + 6)  # the scrolling area starts right of the fixed key column
+                    visible = text[first - start : left + self._width - start]
+                    if visible:
+                        elements.append(_label(first - left, row, visible))
+            return elements
+
+    rows = {0: [(10, "col-a"), (60, "col-b")], 1: [(10, "1"), (60, "29")]}
+    usr = _KeyColumnUsr(rows, width=40, total=100)
+    lines = read_classic_list_lines(_session(usr), 100, wide=True)  # type: ignore[arg-type]
+    assert lines == ["KEY1 col-a col-b", "TOTAL 1 29"]
