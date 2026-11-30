@@ -7,8 +7,9 @@ popup opened by the step is seen when the tool returns. Nothing is saved: the po
 Targets exist on S/4HANA and ECC:
 
 * F4 on the table name field of SE16 opens the search help dialog (a key that opens a popup, no data touched).
-* SU3 (own user data): change an input field, then leave with F3 or by calling another transaction. SAP asks whether to
-  save the changed data ("data will be lost"). The change is never saved.
+* SU3 (own user data): change an input field, then leave with F3. SAP asks whether to save the changed data
+  ("data will be lost"). The change is never saved. (A transaction call such as /nSE16 leaves without a dialog.)
+* OB52 opens a "define work area" dialog as soon as it starts: a transaction that opens a popup at once.
 """
 
 import contextlib
@@ -133,12 +134,15 @@ async def test_press_key_f3_on_changed_screen_popup_is_seen(backend) -> None:
 
 
 @pytest.mark.anyio
-async def test_transaction_popup_is_seen(backend) -> None:
-    """sap_transaction away from a screen with changed data: the dialog it opens at once is seen when it returns."""
+async def test_transaction_that_opens_a_popup_at_once_is_seen(backend) -> None:
+    """sap_transaction OB52 (posting periods): its "define work area" dialog opens at once and is seen on return.
+
+    Display only: the dialog is cancelled and nothing is saved. Probed on S/4HANA and ECC.
+    """
     try:
-        await _change_a_su3_field(backend)
-        result = await _call_tool(backend, "sap_transaction", {"tcode": "SE16", "reset_first": False})
+        result = await _call_tool(backend, "sap_transaction", {"tcode": "OB52"})
+        assert result["success"] is True, result
         popup = await backend.check_popup()
-        assert popup is not None, f"Leaving a changed screen by transaction opened no dialog: {result}"
+        assert popup is not None, f"OB52 opened no dialog: {result}"
     finally:
         await _discard_and_go_home(backend)
