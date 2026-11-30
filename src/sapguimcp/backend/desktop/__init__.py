@@ -2428,6 +2428,7 @@ class DesktopBackend:
         write_started = False
         table_type: str | None = None
         scrolled = False
+        scroll_sent = False  # a table control scroll was sent: it submits the screen (a grid's load does not)
 
         def _expected(resolve: Callable[[str], str], col: str) -> list[tuple[str, str]]:
             # Every condition is kept, also two on the same column (expected_current and an expected_row entry).
@@ -2470,7 +2471,7 @@ class DesktopBackend:
             return col, expected, current, write, read
 
         def _table_control_cell_of(control: Any, element_id: str, wnd_id: str) -> _CellAccess:
-            nonlocal scrolled
+            nonlocal scrolled, scroll_sent
             columns = _table_control_columns(getattr(control, "com", getattr(control, "_com", control)))
             col_index, col = _resolve_table_control_column(columns, column)
             expected = _expected(lambda k: _resolve_table_control_column(columns, k)[1], col)
@@ -2499,7 +2500,7 @@ class DesktopBackend:
                         "where scrolling can crash SAP GUI (#387, #937). Scroll it by hand so the row is in view, "
                         "or write a row that is."
                     )
-                scrolled = True  # set before the scroll is sent: a refusal after it must still report it
+                scrolled = scroll_sent = True  # set before the scroll is sent: a refusal after it must still report it
                 _scroll_table_control(session, element_id, row, wnd_id)
                 view = _read_view()  # the scroll invalidated the old control
                 line = _line_in_view(view, row)
@@ -2517,8 +2518,8 @@ class DesktopBackend:
                 try:
                     key_cell = _table_control_text_cell(view, row, line, index_of[c], c, columns)
                     current[c] = str(key_cell.Text).strip()
-                except ValueError:
-                    raise  # another cell or not a text field: refused as such
+                except ValueError as exc:  # another cell or not a text field
+                    raise ValueError(f"expected_row column {c}: {exc}") from exc
                 except Exception as exc:
                     raise ValueError(f"Column {c} has no cell in row {row} on screen to compare ({exc}).") from exc
             current[col] = str(cell.Text).strip()
@@ -2622,7 +2623,7 @@ class DesktopBackend:
                     f"{e} The write was already sent: it is unknown whether the cell was modified; read it again.",
                     **where,
                 )
-            after_scroll = " The scroll had already submitted the screen." if scrolled else ""
+            after_scroll = " The scroll may already have submitted the screen." if scroll_sent else ""
             return ModifyCellResult.failure(f"{e} No cell was modified.{after_scroll}", **where)
 
     async def get_dropdown_options(self, label: str) -> list[str]:

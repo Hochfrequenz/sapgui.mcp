@@ -384,3 +384,13 @@ async def test_the_tool_reports_an_unknown_session_as_a_failure() -> None:
     data = await _call_tool(AsyncMock(side_effect=ValueError("no session s9")))
     assert data["success"] is False
     assert data["error"] == "no session s9"
+
+
+@pytest.mark.anyio
+async def test_a_refusal_after_loading_a_grid_row_does_not_claim_a_submit() -> None:
+    grid = _Grid(_rows(), loaded={0}, editable=frozenset({"SEATSMAX"}))
+    result = await _modify(_Session(grid), 3, "PRICE", "5.00")  # row 3 is loaded by the scroll, PRICE is read-only
+    assert not result.success
+    assert "not editable" in (result.error or "")
+    assert result.scrolled
+    assert "submitted the screen" not in (result.error or "")

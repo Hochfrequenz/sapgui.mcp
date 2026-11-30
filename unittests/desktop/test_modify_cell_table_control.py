@@ -432,14 +432,14 @@ async def test_the_key_cells_of_expected_row_get_the_id_check_of_the_target_cell
     tc = _TableControl()
     tc.id_override[(3, 2)] = (2, 2)  # the cell found for the From column claims to be in the Flight column
     result = await _modify(_Session(tc), 3, "Airline", "UA", expected_row={"From": "CITY2"})
-    _refused(result, tc, "column From is")
+    _refused(result, tc, "expected_row column From: The cell found for row 3, column From is")
 
 
 @pytest.mark.anyio
 async def test_a_checkbox_key_column_of_expected_row_is_refused() -> None:
     tc = _TableControl()
     result = await _modify(_Session(tc), 3, "Airline", "UA", expected_row={"Mark": ""})
-    _refused(result, tc, "is a GuiCheckBox; only text fields")
+    _refused(result, tc, "expected_row column Mark: The cell in row 3, column Mark is a GuiCheckBox; only text fields")
 
 
 @pytest.mark.anyio
@@ -448,4 +448,4 @@ async def test_a_refusal_after_a_scroll_says_the_scroll_submitted_the_screen() -
     tc.shown_top = lambda _: 2
     result = await _modify(_Session(tc), 9, "Airline", "UA")
     assert result.scrolled
-    assert "No cell was modified. The scroll had already submitted the screen." in (result.error or "")
+    assert "No cell was modified. The scroll may already have submitted the screen." in (result.error or "")
