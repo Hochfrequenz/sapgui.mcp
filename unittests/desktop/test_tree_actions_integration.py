@@ -1,11 +1,11 @@
 """Live integration tests for the tree action helpers behind ``sap_tree_expand``, ``sap_tree_select``
 and ``sap_tree_activate``.
 
-Nothing is changed in the system: the tests only expand, collapse and select nodes, and the one
-activation switches views in a view cluster opened in display mode (selecting a table row
-first when only a dependent view is available). Requires desktop SAP
-credentials (see docs/SAP_TEST_PREREQUISITES.md); skipped without them. Every test returns to the
-Easy Access screen in ``finally``.
+Nothing is changed in the system: the tests only expand, collapse and select nodes in the SPRO IMG
+tree, select a node in the SE80 object tree and double-click folders of the SAP Easy Access menu
+(which toggles them; nothing is opened). Requires desktop SAP credentials (see
+docs/SAP_TEST_PREREQUISITES.md); skipped without them. Every test returns to the Easy Access
+screen in ``finally``.
 """
 
 from __future__ import annotations
@@ -95,38 +95,54 @@ async def test_se80_select_in_docking_tree(backend):
 @skip_no_sap
 @pytest.mark.anyio
 async def test_easy_access_activate_tool_toggles_a_folder(backend):
-    """Double-click a collapsed folder of the SAP Easy Access menu through the tool layer.
+    """Double-click a collapsed Easy Access folder that has children through the tool layer.
 
-    A double-click on a folder expands it and a second one collapses it again, independent of
-    system data, and nothing is opened. SM34 view clusters are no reliable target: switching
-    views there depends on the table entries of the system.
+    A double-click on such a folder expands it and a second one collapses it again, independent of
+    system data, and nothing is opened. Candidates are folders that report children; the test tries
+    them in order and prints what each did, because an empty folder (for example an unfilled
+    Favorites folder) legitimately stays collapsed.
     """
     try:
         await go_home(backend)
         tree = await _read(backend)
         session = backend.require_session()
 
-        def _first_collapsed_folder() -> str:
-            raw = getattr(session, "com", getattr(session, "_com", session)).FindById(tree["tree_id"])
-            return next(
-                n["key"] for n in tree["nodes"] if raw.IsFolder(n["key"]) and not raw.IsFolderExpanded(n["key"])
-            )
+        def _raw() -> Any:
+            return getattr(session, "com", getattr(session, "_com", session)).FindById(tree["tree_id"])
+
+        def _candidates() -> list[str]:
+            raw = _raw()
+            keys = [n["key"] for n in tree["nodes"] if raw.IsFolder(n["key"]) and not raw.IsFolderExpanded(n["key"])]
+            return [k for k in keys if int(raw.GetNodeChildrenCount(k)) > 0] or keys
 
         def _expanded(key: str) -> bool:
-            raw = getattr(session, "com", getattr(session, "_com", session)).FindById(tree["tree_id"])
-            return bool(raw.IsFolderExpanded(key))
+            return bool(_raw().IsFolderExpanded(key))
 
-        key = await backend.com.run(_first_collapsed_folder)
+        candidates = await backend.com.run(_candidates)
+        assert candidates, "no collapsed folder among the loaded Easy Access nodes"
         local = FastMCP("tree-live")
         register_tree_tools(local)
+        toggled: str | None = None
         with patch("sapguimcp.tools.tree_tools.get_backend", AsyncMock(return_value=backend)):
             async with Client(local) as client:
-                for expected in (True, False):  # expand, then collapse again
+
+                async def _activate(key: str) -> dict[str, Any]:
                     raw_result = await client.call_tool("sap_tree_activate", {"node_key": key})
                     data = json.loads(raw_result.content[0].text)
                     assert data["success"] is True, data["error"]
                     assert data["node_key"] == key
                     assert data["current_session_title_after"], "title after the action was not read"
-                    assert await backend.com.run(lambda: _expanded(key)) is expected
+                    return data
+
+                for key in candidates[:5]:
+                    data = await _activate(key)
+                    state = await backend.com.run(lambda k=key: _expanded(k))
+                    print("EASY ACCESS ACTIVATE", key, data.get("node_text"), "expanded:", state)
+                    if state:
+                        toggled = key
+                        break
+                assert toggled is not None, f"double-click expanded none of the folders tried: {candidates[:5]}"
+                await _activate(toggled)  # second double-click collapses it again
+                assert await backend.com.run(lambda: _expanded(toggled)) is False
     finally:
         await go_home(backend)

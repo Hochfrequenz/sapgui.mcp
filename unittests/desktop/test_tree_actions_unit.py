@@ -318,3 +318,11 @@ async def test_action_tool_reports_a_missing_session_as_failure():
     data = await _call(backend, "sap_tree_select", {"node_key": "          1"})
     assert data["success"] is False
     assert "No active SAP session" in data["error"]
+
+
+def test_text_read_failure_on_a_valid_key_is_not_reported_as_key_listing_failure():
+    tree = FakeTree(TREE_ID, simple_nodes(), broken_keys=("          2",))
+    with pytest.raises(RuntimeError, match="reading the text of node") as info:
+        select_node(dock(tree), None, "          2")
+    assert "reading node keys failed" not in str(info.value)
+    assert tree.calls == []

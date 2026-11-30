@@ -283,7 +283,8 @@ def register_tree_tools(mcp: FastMCP) -> None:
         ),
         description=(
             "Expand (or with expand=false collapse) one folder node of a tree; not recursive. "
-            "Returns the state read back and the number of loaded children."
+            "Returns the state read back and the number of children loaded at that moment "
+            "(children that load late may be missing; read the tree again to be sure)."
         ),
     )
     async def sap_tree_expand(

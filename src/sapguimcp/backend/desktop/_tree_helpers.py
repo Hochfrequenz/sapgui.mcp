@@ -283,7 +283,8 @@ def read_tree(  # pylint: disable=too-many-locals
         )
     if root_key is not None and root_key not in keys:
         # Beyond the scan prefix the key cannot be listed; ask the control whether it exists at all.
-        beyond_prefix = total_nodes > len(keys) and _try(tree.GetNodeTextByKey, root_key) is not None
+        # SAP GUI returns "" (not an error) for an unknown key, so None and "" both mean "unknown".
+        beyond_prefix = total_nodes > len(keys) and _try(tree.GetNodeTextByKey, root_key) not in (None, "")
         if not beyond_prefix:
             raise ValueError(
                 f"root_key {root_key!r} not found among the loaded nodes of tree {resolved_id!r}; "
@@ -333,12 +334,22 @@ def read_tree(  # pylint: disable=too-many-locals
     }
 
 
+def _read_label(tree: Any, tree_id: str, node_key: str) -> str:
+    """Node label of a key known to exist; a failing read is reported as such, not as a key-listing failure."""
+    try:
+        return _TreeReader(tree, tree_id).text(node_key)
+    except Exception as exc:
+        _reraise_if_transient(exc)
+        raise RuntimeError(f"tree {tree_id!r}: reading the text of node {node_key!r} failed: {exc}") from exc
+
+
 def _require_node(tree: Any, tree_id: str, node_key: str) -> str:
     """Return the label of ``node_key``; raise ``ValueError`` with some valid keys when it is not loaded.
 
     SAP GUI returns an empty label for an unknown key instead of failing, so the key is looked up in
     ``GetAllNodeKeys``. Beyond the scan ceiling the key cannot be checked and the action decides.
     """
+    found = False
     try:
         key_collection = tree.GetAllNodeKeys()
         total = int(key_collection.Count)
@@ -350,17 +361,20 @@ def _require_node(tree: Any, tree_id: str, node_key: str) -> str:
                 _reraise_if_transient(exc)
                 key = str(key_collection(i))
             if key == node_key:
-                return _TreeReader(tree, tree_id).text(node_key)
+                found = True
+                break
             keys.append(key)
     except Exception as exc:
         _reraise_if_transient(exc)
         raise RuntimeError(f"tree {tree_id!r}: reading node keys failed: {exc}") from exc
+    if found:
+        return _read_label(tree, tree_id, node_key)
     if total <= len(keys):
         raise ValueError(
             f"node_key {node_key!r} not found among the loaded nodes of tree {tree_id!r} "
             f"(keys are exact and padded); some valid keys: {keys[:_KEY_HINT_COUNT]}"
         )
-    return _TreeReader(tree, tree_id).text(node_key)
+    return _read_label(tree, tree_id, node_key)
 
 
 def _call(tree: Any, tree_id: str, node_key: str, method: str, *args: Any) -> None:
@@ -383,6 +397,9 @@ def _refetch(raw_session: Any, tree_id: str, method: str) -> Any:
 
 def expand_node(raw_session: Any, tree_id: str | None, node_key: str, *, expand: bool = True) -> dict[str, Any]:
     """Expand (or collapse) one node, without recursion, and read the state back.
+
+    Only ``IsFolderExpanded`` is polled (a few times, briefly). ``child_count`` is read once after that,
+    so a folder whose children are still loading may report fewer children than it ends up with.
 
     Raises ``ValueError`` for an unknown key or a node that is not a folder, ``RuntimeError`` when the
     call fails or the node does not reach the requested state.

@@ -412,3 +412,18 @@ async def test_registration_exposes_tree_tools_with_read_only_annotation():
     assert ann is not None
     assert ann.readOnlyHint is True
     assert ann.destructiveHint is False
+
+
+def test_root_key_beyond_scan_ceiling_that_does_not_exist_is_rejected(monkeypatch: pytest.MonkeyPatch):
+    """Real SAP GUI returns "" for an unknown key; that must not pass as an existing key beyond the prefix."""
+    monkeypatch.setattr(_tree_helpers, "MAX_SCAN_NODES", 3)
+    tree = FakeTree("wnd[0]/shellcont/shell", simple_nodes())
+    with pytest.raises(ValueError, match="not found"):
+        _read(dock(tree), root_key="no such key")
+
+
+def test_root_key_beyond_scan_ceiling_that_exists_is_accepted(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(_tree_helpers, "MAX_SCAN_NODES", 3)
+    tree = FakeTree("wnd[0]/shellcont/shell", simple_nodes())
+    result = _read(dock(tree), root_key="          5")  # the 5th node is past the 3-key prefix
+    assert result["scan_limit_hit"] is True
