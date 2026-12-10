@@ -3,7 +3,7 @@
   "private": true,
   "description": "Markdown formatting for the SAP GUI for Windows MCP Server",
   "devDependencies": {
-    "prettier": "3.10.1"
+    "prettier": "3.10.2"
   },
   "scripts": {
     "format": "prettier --write \"**/*.md\"",
