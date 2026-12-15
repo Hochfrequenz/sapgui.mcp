@@ -2,8 +2,9 @@
 
 PROVISIONAL. Verified on an ES logon and live in every session through ``lang.universal()``: the
 "Error" popup title, the confirmation buttons "Sí" / "No", the inactive-objects popup title, the
-debugger window title, the "maintain in original language" button, and the key names Ctrl, Alt,
-Escape and Mayús (Shift). Every other field is still the EN value, marked ``TODO(es-core)``; read it
+debugger window title, the "maintain in original language" button, the activation success text
+("activado"), and the key names Ctrl, Alt, Escape and Mayús (Shift). Every other field is still the
+EN value, marked ``TODO(es-core)``; read it
 from the SAP GUI screen with an ES logon (see ``ADDING_A_LANGUAGE.md``, core pack, step 3) and replace it.
 """
 
@@ -37,10 +38,23 @@ ES = CorePack(
         abapgit_transport_required=Text(("transport required",)),
         abapgit_no_task=Text(("no modifiable task", "has no task")),
     ),
-    # TODO(es-core): read the activation messages from the ES status bar.
+    # Verified on an ES logon: "Objeto(s) activado(s)" after an activation. The denying fragments
+    # come from the ES message texts seen so far ("no ha sido activado", T100 AD 048) and from the
+    # usual negations; "desactivado" contains "activado", so it is listed as a denial too.
+    # TODO(es-core): confirm the failing-activation status bar text on an ES logon.
     status_type=StatusTypeSection(
-        activation_confirmed=Text(("activated",)),
-        activation_denied=Text(("not activated", "not active", "could not", "cannot", "can't", "failed")),
+        activation_confirmed=Text(("activado",)),
+        activation_denied=Text(
+            (
+                "no ha sido activ",
+                "no se ha activ",
+                "no activ",
+                "desactivad",
+                "no se pudo",
+                "con errores",
+                "fallid",
+            )
+        ),
     ),
     # Verified on an ES logon: the debugger window title starts with "Función debugging controla sesión".
     session_pages=SessionPagesSection(
