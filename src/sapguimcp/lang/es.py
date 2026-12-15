@@ -1,8 +1,9 @@
 """Spanish core language pack (SAP logon language ES, #1081).
 
 PROVISIONAL. Verified on an ES logon and live in every session through ``lang.universal()``: the
-"Error" popup title, the confirmation buttons "Sí" / "No", the inactive-objects popup title and the
-debugger window title. Every other field is still the EN value, marked ``TODO(es-core)``; read it
+"Error" popup title, the confirmation buttons "Sí" / "No", the inactive-objects popup title, the
+debugger window title, the "maintain in original language" button, and the key names Ctrl, Alt,
+Escape and Mayús (Shift). Every other field is still the EN value, marked ``TODO(es-core)``; read it
 from the SAP GUI screen with an ES logon (see ``ADDING_A_LANGUAGE.md``, core pack, step 3) and replace it.
 """
 
@@ -28,7 +29,8 @@ ES = CorePack(
         # Verified on an ES logon: the popup title is "Objetos inactivos de <usuario>".
         inactive_objects=Text(("Objetos inactivos",), fold=False),
         original_language_hint=RegexText((r"original[\s\S]*language", r"language[\s\S]*original")),
-        maintain_in_original=Text(("Maint. in orig. lang.",)),
+        # Verified on an ES logon: D021T, SAPLSETX 0100 PUSH1, language ES.
+        maintain_in_original=Text(("Actual.idioma maestro",)),
         abapgit_error_keywords=Text(("not found",)),
         abapgit_button_labels=Text(("OK", "Cancel", "Yes", "No")),
         abapgit_inactive_objects=Text(("Inactive Objects",)),
@@ -44,12 +46,13 @@ ES = CorePack(
     session_pages=SessionPagesSection(
         debugger_window=Text(("Función debugging controla sesión",), fold=False),
     ),
-    # TODO(es-core): read the key names from the button tooltips of an ES logon.
+    # Verified on an ES logon from the button tooltips: Ctrl, Alt, Escape and Mayús (Shift).
+    # TODO(es-core): Enter and Delete are not in the tooltips read so far.
     keys=KeysSection(
         names=canonical(
             {
                 Key.CTRL: Text(("Ctrl",), word=True),
-                Key.SHIFT: Text(("Shift",), word=True),
+                Key.SHIFT: Text(("Mayús",), word=True),
                 Key.ALT: Text(("Alt",), word=True),
                 Key.ENTER: Text(("Enter",), word=True),
                 Key.DELETE: Text(("Delete",), word=True),
