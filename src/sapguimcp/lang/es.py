@@ -1,8 +1,9 @@
 """Spanish core language pack (SAP logon language ES, #1081).
 
-PROVISIONAL: every text below is the EN value, marked ``TODO``. The real Spanish texts must be read
-from the SAP GUI screen with an ES logon (see ``ADDING_A_LANGUAGE.md``, core pack, step 3) and then
-replace these values. Until then the pack only makes ``ES`` accepted as a logon language.
+PROVISIONAL. Verified on an ES logon and live in every session through ``lang.universal()``: the
+"Error" popup title, the confirmation buttons "Sí" / "No", the inactive-objects popup title and the
+debugger window title. Every other field is still the EN value, marked ``TODO(es-core)``; read it
+from the SAP GUI screen with an ES logon (see ``ADDING_A_LANGUAGE.md``, core pack, step 3) and replace it.
 """
 
 from sapguimcp.lang.schema import (
