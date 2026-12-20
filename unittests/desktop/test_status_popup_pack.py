@@ -51,6 +51,9 @@ def any_session(request: pytest.FixtureRequest) -> Any:
         ("Salvare i dati?", "Sì", PopupType.CONFIRM),  # non-ASCII variant still bounded as a word
         ("Bestätigungsabfrage", "", PopupType.UNKNOWN),  # whole words only: compounds no longer count
         ("Confirmation", "", PopupType.UNKNOWN),
+        ("Abandonar actualización atributos", "", PopupType.CONFIRM),  # ES, verified on DE1
+        ("Finaliz.editor", "¿Grabar antes de finaliz.editor?", PopupType.CONFIRM),  # ES, verified on DE1
+        ("Error", "Indique un valor", PopupType.ERROR),  # ES title of the "Indique un valor" popup
     ],
 )
 def test_desktop_popup_type_in_every_language(title: str, message: str, expected: PopupType) -> None:
@@ -70,6 +73,15 @@ def test_desktop_popup_type_in_every_language(title: str, message: str, expected
         ("La classe non è stata attivata", False),
         ("Gli oggetti non sono stati attivati", False),
         ("Le classi non sono state attivate", False),
+        ("Objeto(s) activado(s)", True),  # ES, verified on DE1
+        ("Programa ZFOO se ha grabado", False),
+        ("Objeto desactivado", False),
+        ("Objeto no ha sido activado", False),
+        ("No se pudo activar", False),
+        ("El objeto no está activado", False),
+        ("El objeto no fue activado", False),
+        ("El objeto no pudo activarse", False),
+        ("Objeto inactivado", False),
     ],
 )
 def test_activation_confirmation_in_every_language(message: str, confirmed: bool) -> None:
