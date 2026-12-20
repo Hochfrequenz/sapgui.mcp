@@ -104,12 +104,17 @@ def test_a_core_pack_is_not_a_language_pack() -> None:
 
 
 def _normalized(leaf: Leaf) -> tuple[type, frozenset[str]]:
-    """A leaf's kind and variants (patterns) ignoring order, case and the ``fold``/``word`` flags.
+    """A leaf's kind and variants ignoring order and the ``fold``/``word`` flags, and case for ``Text``.
 
-    Limit: an extra variant still makes a leaf differ from EN, so a copy padded with one more word is not caught.
+    Regex patterns and templates keep their case: ``\\S`` and ``\\s`` mean opposite things, and a
+    placeholder name is case-sensitive. Limit: an extra variant still makes a leaf differ from EN, so a
+    copy padded with one more word is not caught.
     """
-    values = leaf.patterns if isinstance(leaf, RegexText) else leaf.variants  # Text and Template have variants
-    return type(leaf), frozenset(value.casefold() for value in values)
+    if isinstance(leaf, RegexText):
+        return type(leaf), frozenset(leaf.patterns)
+    if isinstance(leaf, Text):
+        return type(leaf), frozenset(value.casefold() for value in leaf.variants)
+    return type(leaf), frozenset(leaf.variants)  # Template
 
 
 def _equals_en(leaf: Leaf, reference: Leaf) -> bool:
@@ -210,11 +215,10 @@ def _en_leaf_with(path: str, **changes: object) -> CorePack:
 @pytest.mark.parametrize(
     "disguise",
     [
-        lambda en: {"variants": tuple(reversed(en.variants))},
         lambda en: {"variants": tuple(v.upper() for v in en.variants)},
         lambda en: {"fold": not en.fold, "word": not en.word},
     ],
-    ids=["reordered", "other case", "flipped flags"],
+    ids=["other case", "flipped flags"],
 )
 def test_a_disguised_en_copy_still_counts_as_en_and_must_be_listed(
     disguise: Callable[[Text], dict[str, object]],
@@ -230,7 +234,9 @@ def test_a_disguised_en_copy_still_counts_as_en_and_must_be_listed(
 
 
 def test_the_en_comparison_covers_regex_text_and_ignores_an_extra_variant_only_by_design() -> None:
-    assert _equals_en(RegexText(("B", "a"), fold=False), RegexText(("A", "b")))
+    assert _equals_en(RegexText(("b", "a"), fold=False), RegexText(("a", "b")))
+    assert not _equals_en(RegexText((r"a\S",)), RegexText((r"a\s",)))  # regex case is meaning
+    assert _equals_en(Text(("Esc", "Escape")), Text(("escape", "esc"), word=True))  # order, case, flags
     assert not _equals_en(RegexText(("a",)), Text(("a",)))
     assert not _equals_en(Text(("a", "extra")), Text(("a",)))  # the documented limit
 

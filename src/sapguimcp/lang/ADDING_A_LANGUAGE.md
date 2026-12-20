@@ -63,7 +63,8 @@ session_pages=..., keys=...)`, modelled on the same sections of `en.py` (same ki
 
 4. Run the guards: `uv run --group tests pytest unittests/lang -q`. They also check that
    `pending` and `same_as_en` name existing fields and are disjoint, that every field equal to EN
-   is listed in one of them (ignoring variant order and case), and that every `same_as_en`
+   is listed in one of them (ignoring variant order, the `fold`/`word` flags and, for plain texts,
+   case; a copy with one extra variant is not caught), and that every `same_as_en`
    entry really equals EN. `pending` may also hold guessed, non-EN values.
    `unittests/lang/test_core_pack.py` checks that no keyword of the new language changes how the
    EN and DE popup and status texts of the tests are classified. These keywords are matched in
