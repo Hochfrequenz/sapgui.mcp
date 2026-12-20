@@ -6,7 +6,8 @@ keywords also apply to EN and DE sessions, so the collision guard checks them ag
 """
 
 import dataclasses
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from types import MappingProxyType
 from unittest.mock import AsyncMock
 
 import pytest
@@ -18,7 +19,7 @@ from sapguimcp.backend.desktop import _classify_popup, _confirms_activation
 from sapguimcp.lang import CorePack, UnsupportedLanguageError, _register_for_tests
 from sapguimcp.lang.de import DE
 from sapguimcp.lang.en import EN
-from sapguimcp.lang.schema import Key, Leaf, PackLike, UniversalView, iter_leaves, merge
+from sapguimcp.lang.schema import Key, Leaf, PackLike, UniversalView, iter_leaves, merge, resolve
 from sapguimcp.lang.text import RegexText, Text
 from sapguimcp.models.base import PopupType
 from sapguimcp.session_language import set_session_language
@@ -58,6 +59,14 @@ def test_language_support(code: str | None, level: str) -> None:
     assert lang.language_support(code) == level
 
 
+def test_a_core_pack_is_provisional_while_it_has_pending_fields_and_core_without() -> None:
+    provisional = dataclasses.replace(YY, pending=frozenset({"popup.type_info"}))
+    with _register_for_tests(provisional):
+        assert lang.language_support(CORE_CODE) == "provisional"
+    with _register_for_tests(dataclasses.replace(provisional, pending=frozenset())):
+        assert lang.language_support(CORE_CODE) == "core"
+
+
 def test_registration_is_scoped_to_the_block() -> None:
     ctrl = lang.universal().keys.names[Key.CTRL].variants
     with _register_for_tests(YY):
@@ -87,6 +96,157 @@ def test_current_explains_that_the_language_has_only_a_core_pack() -> None:
 def test_a_core_pack_is_not_a_language_pack() -> None:
     assert isinstance(YY, UniversalView)
     assert not isinstance(YY, lang.LanguagePack)
+
+
+# ---------------------------------------------------------------------------
+# Provisional packs: unverified EN placeholders are listed, never silent
+# ---------------------------------------------------------------------------
+
+
+def _normalized(leaf: Leaf) -> tuple[type, frozenset[str]]:
+    """A leaf's kind and variants ignoring order and the ``fold``/``word`` flags, and case for ``Text``.
+
+    Regex patterns and templates keep their case: ``\\S`` and ``\\s`` mean opposite things, and a
+    placeholder name is case-sensitive. Limit: an extra variant still makes a leaf differ from EN, so a
+    copy padded with one more word is not caught.
+    """
+    if isinstance(leaf, RegexText):
+        return type(leaf), frozenset(leaf.patterns)
+    if isinstance(leaf, Text):
+        return type(leaf), frozenset(value.casefold() for value in leaf.variants)
+    return type(leaf), frozenset(leaf.variants)  # Template
+
+
+def _equals_en(leaf: Leaf, reference: Leaf) -> bool:
+    return _normalized(leaf) == _normalized(reference)
+
+
+def _check_provisional_lists(pack: CorePack) -> None:
+    """Listed paths are real and disjoint; no EN copy is unlisted; ``same_as_en`` is exactly EN.
+
+    ``pending`` may also hold guessed (non-EN) values: it means "not verified on a live logon yet".
+    """
+    paths = {path for path, _ in iter_leaves(pack)}
+    listed = pack.pending | pack.same_as_en
+    assert listed <= paths, f"unknown paths: {sorted(listed - paths)}"
+    assert not pack.pending & pack.same_as_en, f"in both lists: {sorted(pack.pending & pack.same_as_en)}"
+    reference = lang.pack_for("EN")
+    equal = {path for path, leaf in iter_leaves(pack) if _equals_en(leaf, resolve(reference, path))}
+    assert equal <= listed, f"equal to EN but unlisted: {sorted(equal - listed)}"
+    assert pack.same_as_en <= equal, f"in same_as_en but no longer equal to EN: {sorted(pack.same_as_en - equal)}"
+
+
+def _with_en_values(pack: CorePack, paths: frozenset[str], **lists: frozenset[str]) -> CorePack:
+    """``pack`` with the EN value at every path in ``paths``."""
+    reference = lang.pack_for("EN")
+    sections: dict[str, object] = {}
+    for section_name in (field.name for field in dataclasses.fields(UniversalView)):
+        section = getattr(pack, section_name)
+        values: dict[str, object] = {}
+        for field in dataclasses.fields(section):
+            value = getattr(section, field.name)
+            prefix = f"{section_name}.{field.name}"
+            if isinstance(value, dict | MappingProxyType):
+                values[field.name] = MappingProxyType(
+                    {
+                        key: resolve(reference, f"{prefix}[{key}]") if f"{prefix}[{key}]" in paths else v
+                        for key, v in value.items()
+                    }
+                )
+            else:
+                values[field.name] = resolve(reference, prefix) if prefix in paths else value
+        sections[section_name] = type(section)(**values)
+    return dataclasses.replace(pack, **sections, **lists)
+
+
+_PENDING = frozenset({"popup.type_info", "keys.names[Enter]"})
+_SAME = frozenset({"popup.type_error", "keys.names[Ctrl]"})
+
+
+def _provisional() -> CorePack:
+    return _with_en_values(YY, _PENDING | _SAME, pending=_PENDING, same_as_en=_SAME)
+
+
+@pytest.mark.parametrize("code", list(lang._CORE_PACKS))  # pylint: disable=protected-access
+def test_every_registered_core_pack_lists_its_unverified_and_en_equal_fields(code: str) -> None:
+    _check_provisional_lists(lang._CORE_PACKS[code])  # pylint: disable=protected-access
+
+
+def test_the_check_passes_for_a_fully_translated_and_for_a_provisional_core_pack() -> None:
+    _check_provisional_lists(YY)
+    _check_provisional_lists(_provisional())
+
+
+def test_the_check_rejects_a_path_that_is_not_a_field() -> None:
+    with pytest.raises(AssertionError, match="unknown paths"):
+        _check_provisional_lists(dataclasses.replace(_provisional(), pending=_PENDING | {"popup.type_typo"}))
+
+
+def test_the_check_rejects_a_path_in_both_lists() -> None:
+    with pytest.raises(AssertionError, match="in both lists"):
+        _check_provisional_lists(dataclasses.replace(_provisional(), same_as_en=_SAME | {"popup.type_info"}))
+
+
+def test_the_check_rejects_an_en_value_that_is_not_listed() -> None:
+    with pytest.raises(AssertionError, match="equal to EN but unlisted"):
+        _check_provisional_lists(dataclasses.replace(_provisional(), pending=frozenset({"popup.type_info"})))
+
+
+def test_the_check_rejects_a_same_as_en_entry_that_no_longer_equals_en() -> None:
+    with pytest.raises(AssertionError, match="same_as_en but no longer equal to EN"):
+        _check_provisional_lists(dataclasses.replace(_provisional(), same_as_en=_SAME | {"popup.type_confirm"}))
+
+
+def test_the_check_accepts_a_guessed_non_en_value_in_pending() -> None:
+    guessed = dataclasses.replace(_provisional(), pending=_PENDING | {"popup.type_confirm"})
+    assert "popup.type_confirm" not in {p for p, leaf in iter_leaves(guessed) if leaf == resolve(EN, p)}
+    _check_provisional_lists(guessed)
+
+
+def _en_leaf_with(path: str, **changes: object) -> CorePack:
+    """The provisional pack with the EN leaf at ``path`` changed (variants given as a tuple)."""
+    pack = _provisional()
+    section_name, field_name = path.split(".")
+    section = getattr(pack, section_name)
+    leaf = dataclasses.replace(getattr(section, field_name), **changes)
+    return dataclasses.replace(pack, **{section_name: dataclasses.replace(section, **{field_name: leaf})})
+
+
+@pytest.mark.parametrize(
+    "disguise",
+    [
+        lambda en: {"variants": tuple(v.upper() for v in en.variants)},
+        lambda en: {"fold": not en.fold, "word": not en.word},
+    ],
+    ids=["other case", "flipped flags"],
+)
+def test_a_disguised_en_copy_still_counts_as_en_and_must_be_listed(
+    disguise: Callable[[Text], dict[str, object]],
+) -> None:
+    path = "popup.type_info"
+    en_leaf = resolve(EN, path)
+    assert isinstance(en_leaf, Text)
+    changed = disguise(en_leaf)
+    disguised = _en_leaf_with(path, **changed)
+    with pytest.raises(AssertionError, match="equal to EN but unlisted"):
+        _check_provisional_lists(dataclasses.replace(disguised, pending=frozenset(), same_as_en=_SAME))
+    _check_provisional_lists(disguised)  # listed in pending, it passes
+
+
+def test_the_en_comparison_covers_regex_text_and_ignores_an_extra_variant_only_by_design() -> None:
+    assert _equals_en(RegexText(("b", "a"), fold=False), RegexText(("a", "b")))
+    assert not _equals_en(RegexText((r"a\S",)), RegexText((r"a\s",)))  # regex case is meaning
+    assert _equals_en(Text(("Esc", "Escape")), Text(("escape", "esc"), word=True))  # order, case, flags
+    assert not _equals_en(RegexText(("a",)), Text(("a",)))
+    assert not _equals_en(Text(("a", "extra")), Text(("a",)))  # the documented limit
+
+
+def test_the_provisional_lists_do_not_disturb_the_walkers() -> None:
+    assert dict(iter_leaves(_provisional())).keys() == dict(iter_leaves(YY)).keys()
+    with _register_for_tests(_provisional()):
+        assert (
+            lang.universal().keys.names[Key.CTRL].variants[-1] == lang.pack_for("EN").keys.names[Key.CTRL].variants[-1]
+        )
 
 
 # ---------------------------------------------------------------------------

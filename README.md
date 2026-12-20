@@ -46,7 +46,7 @@ The core of this MCP is _not_ language-specific, meaning it generally works with
 However, there is also built-in support for specific transactions like `SE16` or `ST22`.
 These transaction-specific tools only work for certain logon languages, because the MCP server relies on button or column labels, which vary by language.
 We support English (`EN`), German (`DE`) and Italian (`IT`).
-A new language can also start with a small "core" language pack (popup handling and key names only): you can then log on in it and use the language-independent tools, while the transaction-specific tools fail with a clear error, and `sap_login` reports this as `language_support: "core"`. No core pack is shipped yet; [`ADDING_A_LANGUAGE.md`](src/sapguimcp/lang/ADDING_A_LANGUAGE.md) explains how to add one.
+A new language can also start with a small "core" language pack (popup handling and key names only): you can then log on in it and use the language-independent tools, while the transaction-specific tools fail with a clear error, and `sap_login` reports this as `language_support: "core"` (or `"provisional"` while some of its texts are still unverified). No core pack is shipped yet; [`ADDING_A_LANGUAGE.md`](src/sapguimcp/lang/ADDING_A_LANGUAGE.md) explains how to add one.
 
 ### Under the hood
 
