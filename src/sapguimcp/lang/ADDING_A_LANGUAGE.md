@@ -129,6 +129,15 @@ These are lessons from migrating DE and EN (#1044, PRs #1055–#1061):
 - **Numbers and dates.** Hit counts accept every group separator. The date tools type dates in
   the user's own date format, read off the date field they pre-fill (#1043); the pack's
   `date_format` is only the fallback when that field is empty or unreadable.
+- **The inactive-objects popup lists unrelated objects.** When you activate a test object (SE38,
+  Ctrl+F3), the popup "Inactive objects of <user>" lists every inactive object of that user, not
+  only the one you created. Confirm with the preselected row only; do not use "select all" on a
+  shared test system.
+- **The logon language is also the master language of new objects.** An object created on an ES
+  logon gets master language ES, so the original-language popups need an object created on a
+  different logon first. Creating an EN-master object on an EN logon and then changing, saving and
+  activating it on an ES logon (DE1) did not show an original-language popup, so that text may
+  need another trigger.
 - **Known limitation:** `tools/breakpoint_tools.py` is not migrated (#1025) and still expects DE
   or EN.
 

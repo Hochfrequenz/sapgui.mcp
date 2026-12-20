@@ -1,11 +1,13 @@
 """Spanish core language pack (SAP logon language ES, #1081).
 
 PROVISIONAL. Verified on an ES logon and live in every session through ``lang.universal()``: the
-"Error" popup title, the confirmation buttons "Sí" / "No", the inactive-objects popup title, the
+"Error" popup title, the confirmation texts ("Sí" / "No" and the two confirmation popup titles
+"Abandonar actualización atributos" and "Finaliz.editor"), the inactive-objects popup title, the
 debugger window title, the "maintain in original language" button, the activation success text
 ("activado"), and the key names Ctrl, Alt, Escape and Mayús (Shift). Every other field is still the
-EN value, marked ``TODO(es-core)``; read it
-from the SAP GUI screen with an ES logon (see ``ADDING_A_LANGUAGE.md``, core pack, step 3) and replace it.
+EN value, marked ``TODO(es-core)``: ``type_info``, ``original_language_hint``, the abapGit texts, the
+Enter and Delete key names, and the failing-activation fragments. Read each one from the SAP GUI screen
+with an ES logon (see ``ADDING_A_LANGUAGE.md``, core pack, step 3) and replace it.
 """
 
 from sapguimcp.lang.schema import (
@@ -21,17 +23,23 @@ from sapguimcp.lang.text import RegexText, Text
 
 ES = CorePack(
     code="ES",
-    # TODO(es-core): read from the ES logon, popup titles and buttons.
     popup=PopupSection(
+        # Verified on an ES logon: the title of the "Indique un valor" popup is "Error".
         type_error=Text(("Error",)),
+        # TODO(es-core): no ES information popup seen yet; still the EN value.
         type_info=Text(("Information",)),
-        # Verified on an ES logon: the "Abandonar actualización atributos" popup has the buttons "Sí" / "No".
-        type_confirm=Text(("Sí", "No"), word=True),
+        # Verified on an ES logon: the "Abandonar actualización atributos" popup has the buttons "Sí" / "No",
+        # and "Finaliz.editor" ("¿Grabar antes de finaliz.editor?") has "Sí" / "No" / "Cancelar".
+        # The two titles are listed because the classifier never sees the button labels.
+        type_confirm=Text(("Sí", "No", "Abandonar actualización atributos", "Finaliz.editor"), word=True),
         # Verified on an ES logon: the popup title is "Objetos inactivos de <usuario>".
         inactive_objects=Text(("Objetos inactivos",), fold=False),
+        # TODO(es-core): not reproduced on an ES logon (an EN-master object saved and activated on ES showed no
+        # popup); still the EN value.
         original_language_hint=RegexText((r"original[\s\S]*language", r"language[\s\S]*original")),
         # Verified on an ES logon: D021T, SAPLSETX 0100 PUSH1, language ES.
         maintain_in_original=Text(("Actual.idioma maestro",)),
+        # TODO(es-core): abapGit is not installed on the test system, so these stay EN values.
         abapgit_error_keywords=Text(("not found",)),
         abapgit_button_labels=Text(("OK", "Cancel", "Yes", "No")),
         abapgit_inactive_objects=Text(("Inactive Objects",)),
