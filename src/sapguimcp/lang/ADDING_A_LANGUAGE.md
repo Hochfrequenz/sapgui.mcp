@@ -49,16 +49,17 @@ session_pages=..., keys=...)`, modelled on the same sections of `en.py` (same ki
    status bar, the debugger window title and the key names in button tooltips. abapGit's own
    messages are English only; keep the EN values there, as `it.py` does.
 
-   A core pack may be merged with fields you could not read yet, if each one is listed in
-   `pending` (leaf paths as `iter_leaves` writes them, e.g. `popup.type_info`,
-   `keys.names[Enter]`) and still holds the EN value. The pack then reports
-   `language_support: "provisional"` (experimental) instead of `"core"`. A verified value that
-   equals EN on purpose (`Error`, `Ctrl`, abapGit texts) goes into `same_as_en`. Clearing
-   `pending` promotes the pack to `"core"` automatically. Every provisional pack has an open
-   tracking issue that lists its pending fields, assigned to whoever contributed it. A failed
-   status must never be able to read as a success: the activation-denied fragments
-   (`status_type.activation_denied`) must cover the language's negations, also in a provisional
-   pack.
+    A core pack may be merged with fields you could not read yet, if each one is listed in
+    `pending` (leaf paths as `iter_leaves` writes them, e.g. `popup.type_info`,
+    `keys.names[Enter]`) and still holds the EN value. The pack then reports
+    `language_support: "provisional"` (experimental) instead of `"core"`. A verified value that
+    equals EN on purpose (`Error`, `Ctrl`, abapGit texts) goes into `same_as_en`. Clearing
+    `pending` promotes the pack to `"core"` automatically. Every provisional pack has an open
+    tracking issue that lists its pending fields, assigned to whoever contributed it. A failed
+    status must never be able to read as a success: the activation-denied fragments
+    (`status_type.activation_denied`) must cover the language's negations, also in a provisional
+    pack.
+
 4. Run the guards: `uv run --group tests pytest unittests/lang -q`. They also check that
    `pending` and `same_as_en` name existing fields, are disjoint, and that exactly the fields
    equal to EN are listed in one of them.
