@@ -11,7 +11,8 @@ Public API:
 - :func:`pack_for`, :func:`supported_languages` - the registry of full packs.
 - :func:`logon_languages`, :func:`language_support` - full packs plus core packs (#1081): a core
   pack holds only the ``universal()`` sections, so a user can log on in its language and use the
-  language-independent tools, while :func:`current` still raises for it.
+  language-independent tools, while :func:`current` still raises for it. A core pack that still has
+  ``pending`` (unverified) fields is reported as ``"provisional"``, not ``"core"``.
 - ``_register_for_tests`` - registers an extra pack (full or core) inside a ``with`` block (tests only).
 
 Adding a login language: see ``ADDING_A_LANGUAGE.md`` in this package (procedure and pitfalls).
@@ -108,13 +109,17 @@ def logon_languages() -> tuple[str, ...]:
     return (*_PACKS, *_CORE_PACKS)
 
 
-def language_support(code: str | None) -> Literal["full", "core", "none"]:
-    """How far the server supports a logon language: a full pack, a core pack only, or nothing."""
+def language_support(code: str | None) -> Literal["full", "core", "provisional", "none"]:
+    """How far the server supports a logon language.
+
+    A full pack, a core pack only, a provisional core pack (it still has ``pending`` unverified
+    fields, so treat it as experimental), or nothing.
+    """
     normalized = normalize_language(code)
     if normalized in _PACKS:
         return "full"
     if normalized in _CORE_PACKS:
-        return "core"
+        return "provisional" if _CORE_PACKS[normalized].pending else "core"
     return "none"
 
 

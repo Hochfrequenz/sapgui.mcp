@@ -26,6 +26,7 @@ is needed, and use the same ``passthrough`` shape as
 
 from __future__ import annotations
 
+import dataclasses
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -496,10 +497,15 @@ async def test_login_records_logon_language_and_sets_context_variable() -> None:
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize(("logon_language", "support"), [("YY", "core"), ("QQ", "none")])
-async def test_login_reports_how_far_the_logon_language_is_supported(logon_language: str, support: str) -> None:
+@pytest.mark.parametrize(
+    ("logon_language", "pending", "support"),
+    [("YY", frozenset(), "core"), ("YY", frozenset({"popup.type_info"}), "provisional"), ("QQ", frozenset(), "none")],
+)
+async def test_login_reports_how_far_the_logon_language_is_supported(
+    logon_language: str, pending: frozenset[str], support: str
+) -> None:
     """#1081: the agent learns at login that the transaction tools will fail in this language."""
-    with use_language(None), _register_for_tests(core_pack()):
+    with use_language(None), _register_for_tests(dataclasses.replace(core_pack(), pending=pending)):
         backend = _make_backend()
         with patch(
             "sapguimcp.backend.desktop._sapsucker_login", return_value=make_mock_session(language=logon_language)

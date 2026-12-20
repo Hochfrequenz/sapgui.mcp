@@ -411,6 +411,17 @@ class CorePack(UniversalView):
     code: str
     """SAP language key, e.g. ``"FR"``."""
 
+    pending: frozenset[str] = frozenset()
+    """Leaf paths (as :func:`iter_leaves` writes them) not yet read on a live logon in this language.
+
+    A field is listed here while it holds an EN placeholder or an unverified guess; remove it once verified.
+    A guessed status text that could turn a failure into a success must stay listed until verified.
+    While any remain, the pack reports ``"provisional"`` instead of ``"core"``.
+    """
+
+    same_as_en: frozenset[str] = frozenset()
+    """Leaf paths whose value equals EN on purpose and is verified (``Error``, ``Ctrl``, abapGit texts)."""
+
 
 PackLike = LanguagePack | UniversalView
 """What the walkers accept: a pack, a merged view of it, the universal view or a core pack."""
