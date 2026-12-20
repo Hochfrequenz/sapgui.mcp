@@ -23,6 +23,24 @@ from sapguimcp.lang.text import RegexText, Text
 
 ES = CorePack(
     code="ES",
+    # Verified on an ES logon and equal to EN on purpose: the "Error" title and the Ctrl, Alt and Escape key names.
+    same_as_en=frozenset({"popup.type_error", "keys.names[Alt]", "keys.names[Ctrl]", "keys.names[Escape]"}),
+    # Not read on an ES logon yet (EN placeholder or guess). While any remain, ES is reported as "provisional".
+    # activation_denied is a guess from message texts and must stay here until a failed activation is read.
+    pending=frozenset(
+        {
+            "popup.type_info",
+            "popup.original_language_hint",
+            "popup.abapgit_error_keywords",
+            "popup.abapgit_button_labels",
+            "popup.abapgit_inactive_objects",
+            "popup.abapgit_transport_required",
+            "popup.abapgit_no_task",
+            "status_type.activation_denied",
+            "keys.names[Enter]",
+            "keys.names[Delete]",
+        }
+    ),
     popup=PopupSection(
         # Verified on an ES logon: the title of the "Indique un valor" popup is "Error".
         type_error=Text(("Error",)),
