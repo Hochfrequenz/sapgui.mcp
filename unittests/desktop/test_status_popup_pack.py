@@ -88,6 +88,12 @@ def test_activation_confirmation_in_every_language(message: str, confirmed: bool
     assert _confirms_activation(message) is confirmed
 
 
+def test_spanish_is_reported_as_provisional_while_fields_are_pending() -> None:
+    """ES is a core pack with ``pending`` fields: it is accepted at logon but reported as provisional."""
+    assert "ES" in lang.logon_languages()
+    assert lang.language_support("ES") == "provisional"
+
+
 @pytest.mark.usefixtures("any_session")
 @pytest.mark.parametrize(
     ("title", "shortcut"),

@@ -4,10 +4,11 @@ PROVISIONAL. Verified on an ES logon and live in every session through ``lang.un
 "Error" popup title, the confirmation texts ("Sí" / "No" and the two confirmation popup titles
 "Abandonar actualización atributos" and "Finaliz.editor"), the inactive-objects popup title, the
 debugger window title, the "maintain in original language" button, the activation success text
-("activado"), and the key names Ctrl, Alt, Escape and Mayús (Shift). Every other field is still the
-EN value, marked ``TODO(es-core)``: ``type_info``, ``original_language_hint``, the abapGit texts, the
-Enter and Delete key names, and the failing-activation fragments. Read each one from the SAP GUI screen
-with an ES logon (see ``ADDING_A_LANGUAGE.md``, core pack, step 3) and replace it.
+("activado"), and the key names Ctrl, Alt, Escape and Mayús (Shift). The abapGit texts are
+EN on purpose (``same_as_en``). The fields in ``pending`` (``type_info``, ``original_language_hint``, the
+Enter and Delete key names and the failing-activation fragments) are not read on a live ES logon yet:
+read each one from the SAP GUI screen (see ``ADDING_A_LANGUAGE.md``, core pack, step 3), replace it and
+remove it from ``pending``. While ``pending`` is not empty, ``sap_login`` reports ``provisional``.
 """
 
 from sapguimcp.lang.schema import (
@@ -23,19 +24,29 @@ from sapguimcp.lang.text import RegexText, Text
 
 ES = CorePack(
     code="ES",
-    # Verified on an ES logon and equal to EN on purpose: the "Error" title and the Ctrl, Alt and Escape key names.
-    same_as_en=frozenset({"popup.type_error", "keys.names[Alt]", "keys.names[Ctrl]", "keys.names[Escape]"}),
-    # Not read on an ES logon yet (EN placeholder or guess). While any remain, ES is reported as "provisional".
-    # activation_denied is a guess from message texts and must stay here until a failed activation is read.
-    pending=frozenset(
+    # Equal to EN on purpose and verified: the "Error" title and the Ctrl, Alt and Escape key names. The
+    # abapGit texts stay EN because abapGit's own messages are English only (as in it.py).
+    same_as_en=frozenset(
         {
-            "popup.type_info",
-            "popup.original_language_hint",
+            "popup.type_error",
+            "keys.names[Alt]",
+            "keys.names[Ctrl]",
+            "keys.names[Escape]",
             "popup.abapgit_error_keywords",
             "popup.abapgit_button_labels",
             "popup.abapgit_inactive_objects",
             "popup.abapgit_transport_required",
             "popup.abapgit_no_task",
+        }
+    ),
+    # Not read on a live ES logon yet. While any remain, ES is reported as "provisional". The type_info and
+    # original_language_hint values are EN placeholders (no ES information popup seen; the original-language
+    # popup did not appear for an EN-master object on an ES logon). activation_denied is a guess from message
+    # texts and stays here until the status bar text of a failed activation is read.
+    pending=frozenset(
+        {
+            "popup.type_info",
+            "popup.original_language_hint",
             "status_type.activation_denied",
             "keys.names[Enter]",
             "keys.names[Delete]",
@@ -44,7 +55,6 @@ ES = CorePack(
     popup=PopupSection(
         # Verified on an ES logon: the title of the "Indique un valor" popup is "Error".
         type_error=Text(("Error",)),
-        # TODO(es-core): no ES information popup seen yet; still the EN value.
         type_info=Text(("Information",)),
         # Verified on an ES logon: the "Abandonar actualización atributos" popup has the buttons "Sí" / "No",
         # and "Finaliz.editor" ("¿Grabar antes de finaliz.editor?") has "Sí" / "No" / "Cancelar".
@@ -52,12 +62,9 @@ ES = CorePack(
         type_confirm=Text(("Sí", "No", "Abandonar actualización atributos", "Finaliz.editor"), word=True),
         # Verified on an ES logon: the popup title is "Objetos inactivos de <usuario>".
         inactive_objects=Text(("Objetos inactivos",), fold=False),
-        # TODO(es-core): not reproduced on an ES logon (an EN-master object saved and activated on ES showed no
-        # popup); still the EN value.
         original_language_hint=RegexText((r"original[\s\S]*language", r"language[\s\S]*original")),
         # Verified on an ES logon: D021T, SAPLSETX 0100 PUSH1, language ES.
         maintain_in_original=Text(("Actual.idioma maestro",)),
-        # TODO(es-core): abapGit is not installed on the test system, so these stay EN values.
         abapgit_error_keywords=Text(("not found",)),
         abapgit_button_labels=Text(("OK", "Cancel", "Yes", "No")),
         abapgit_inactive_objects=Text(("Inactive Objects",)),
@@ -67,7 +74,6 @@ ES = CorePack(
     # Verified on an ES logon: "Objeto(s) activado(s)" after an activation. The denying fragments
     # come from the ES message texts seen so far ("no ha sido activado", T100 AD 048) and from the
     # usual negations; "desactivado" contains "activado", so it is listed as a denial too.
-    # TODO(es-core): confirm the failing-activation status bar text on an ES logon.
     status_type=StatusTypeSection(
         activation_confirmed=Text(("activado",)),
         activation_denied=Text(
@@ -91,7 +97,6 @@ ES = CorePack(
         debugger_window=Text(("Función debugging controla sesión",), fold=False),
     ),
     # Verified on an ES logon from the button tooltips: Ctrl, Alt, Escape and Mayús (Shift).
-    # TODO(es-core): Enter and Delete are not in the tooltips read so far.
     keys=KeysSection(
         names=canonical(
             {
