@@ -32,7 +32,7 @@ A full pack takes a lot of work. A language can start with a _core pack_ instead
 `session_pages`, `keys`). With a core pack registered:
 
 - the language is accepted as `language` in `systems.json` (`lang.logon_languages()`), and
-  `sap_login` reports `language_support: "core"`;
+  `sap_login` reports `language_support: "core"` (or `"provisional"`, see step 3);
 - popups, activation messages and key names in that language are recognised in every session;
 - the transaction tools (everything that calls `lang.current()`) fail before they touch SAP, with an
   `UnsupportedLanguageError` that says the language has only a core pack.
@@ -48,7 +48,20 @@ session_pages=..., keys=...)`, modelled on the same sections of `en.py` (same ki
    "Inactive Objects", the original-language popup and its button), the activation messages in the
    status bar, the debugger window title and the key names in button tooltips. abapGit's own
    messages are English only; keep the EN values there, as `it.py` does.
-4. Run the guards: `uv run --group tests pytest unittests/lang -q`.
+
+   A core pack may be merged with fields you could not read yet, if each one is listed in
+   `pending` (leaf paths as `iter_leaves` writes them, e.g. `popup.type_info`,
+   `keys.names[Enter]`) and still holds the EN value. The pack then reports
+   `language_support: "provisional"` (experimental) instead of `"core"`. A verified value that
+   equals EN on purpose (`Error`, `Ctrl`, abapGit texts) goes into `same_as_en`. Clearing
+   `pending` promotes the pack to `"core"` automatically. Every provisional pack has an open
+   tracking issue that lists its pending fields, assigned to whoever contributed it. A failed
+   status must never be able to read as a success: the activation-denied fragments
+   (`status_type.activation_denied`) must cover the language's negations, also in a provisional
+   pack.
+4. Run the guards: `uv run --group tests pytest unittests/lang -q`. They also check that
+   `pending` and `same_as_en` name existing fields, are disjoint, and that exactly the fields
+   equal to EN are listed in one of them.
    `unittests/lang/test_core_pack.py` checks that no keyword of the new language changes how the
    EN and DE popup and status texts of the tests are classified. These keywords are matched in
    every session, most of them as substrings, so a short word ("Info") can turn a German popup into

@@ -321,7 +321,7 @@ unsupported language in `systems.json` is a loud config error.
 
 Realised by #1081, with two changes: `supported_languages()` stays the list of full packs (its
 callers iterate `pack_for()`), and the config takes `logon_languages()` (full packs plus core packs)
-instead. `sap_login` reports the language and its level (`language_support`: full, core or none),
+instead. `sap_login` reports the language and its level (`language_support`: full, core, provisional or none),
 because `sap_get_capabilities` has no session and the language belongs to a session.
 
 ### 7. Prefer no text at all
