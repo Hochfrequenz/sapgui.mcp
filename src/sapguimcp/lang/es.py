@@ -46,10 +46,10 @@ ES = CorePack(
         activation_confirmed=Text(("activado",)),
         activation_denied=Text(
             (
-                "no ha sido activ",
-                "no se ha activ",
-                "no activ",
-                "desactivad",
+                "no ha sido activado",
+                "no se ha activado",
+                "no activado",
+                "desactivado",
                 "no se pudo",
                 "con errores",
                 "fallid",
