@@ -133,8 +133,9 @@ the session language is set at login and `lang.current()` returns the matching m
 pack, then EN). A language can also have only a _core pack_ (`CorePack`: the four sections
 `lang.universal()` reads, namely popups, activation status, the debugger window title and key
 names). A core pack with still-unverified texts (`pending`) is reported as `"provisional"`
-(experimental), otherwise as `"core"`. It is accepted at login (`lang.logon_languages()`), and `lang.current()` raises
-`UnsupportedLanguageError` for it, so the transaction tools fail before they touch SAP (#1081).
+(experimental), otherwise as `"core"`. It is accepted at login (`lang.logon_languages()`), and
+`lang.current()` raises `UnsupportedLanguageError` for it, so the transaction tools fail before
+they touch SAP (#1081).
 Design and rationale:
 [`docs/superpowers/specs/2026-11-10-language-packs-design.md`](docs/superpowers/specs/2026-11-10-language-packs-design.md).
 

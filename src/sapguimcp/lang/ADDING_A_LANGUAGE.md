@@ -49,20 +49,22 @@ session_pages=..., keys=...)`, modelled on the same sections of `en.py` (same ki
    status bar, the debugger window title and the key names in button tooltips. abapGit's own
    messages are English only; keep the EN values there, as `it.py` does.
 
-    A core pack may be merged with fields you could not read yet, if each one is listed in
-    `pending` (leaf paths as `iter_leaves` writes them, e.g. `popup.type_info`,
-    `keys.names[Enter]`) and still holds the EN value. The pack then reports
-    `language_support: "provisional"` (experimental) instead of `"core"`. A verified value that
-    equals EN on purpose (`Error`, `Ctrl`, abapGit texts) goes into `same_as_en`. Clearing
-    `pending` promotes the pack to `"core"` automatically. Every provisional pack has an open
-    tracking issue that lists its pending fields, assigned to whoever contributed it. A failed
-    status must never be able to read as a success: the activation-denied fragments
-    (`status_type.activation_denied`) must cover the language's negations, also in a provisional
-    pack.
+    A core pack may be merged with fields you could not read on a live logon yet. List every such
+    field in `pending` (leaf paths as `iter_leaves` writes them, e.g. `popup.type_info`,
+    `keys.names[Enter]`), whether it holds an EN placeholder or your best guess at the
+    translation, and remove it from `pending` once it is verified. The pack then reports
+    `language_support: "provisional"` (experimental) instead of `"core"`; clearing `pending`
+    promotes it to `"core"` automatically. A verified value that equals EN on purpose (`Error`,
+    `Ctrl`, abapGit texts) goes into `same_as_en`. Every provisional pack has an open tracking
+    issue that lists its pending fields, assigned to whoever contributed it. A failed status must
+    never be able to read as a success: a guessed status text (such as
+    `status_type.activation_denied`) that could turn a failure into a success must stay in
+    `pending` until verified, and its fragments must cover the language's negations.
 
 4. Run the guards: `uv run --group tests pytest unittests/lang -q`. They also check that
-   `pending` and `same_as_en` name existing fields, are disjoint, and that exactly the fields
-   equal to EN are listed in one of them.
+   `pending` and `same_as_en` name existing fields and are disjoint, that every field equal to EN
+   is listed in one of them (ignoring variant order and case), and that every `same_as_en`
+   entry really equals EN. `pending` may also hold guessed, non-EN values.
    `unittests/lang/test_core_pack.py` checks that no keyword of the new language changes how the
    EN and DE popup and status texts of the tests are classified. These keywords are matched in
    every session, most of them as substrings, so a short word ("Info") can turn a German popup into
@@ -93,8 +95,10 @@ they may reject a language that this server accepts.
    in `sources.py`, so the lookup is a query: `--print-sql` prints the SQL for every sourced field.
    Run it through ADT (`run_query`; these tables are development metadata). For `Manual` fields,
    log on in the new language and read the screen (window titles, framework texts). Fields
-   that are deliberately identical to EN go into `same_as_en`; the untranslated-field test rejects
-   any other value equal to EN. Remove each `TODO` comment once settled.
+   that are deliberately identical to EN go into `same_as_en`. For a full pack the
+   untranslated-field test rejects any other value equal to EN; for a core pack the provisional
+   guard requires every EN-equal field to be in `pending` or `same_as_en`. Remove each `TODO`
+   comment once settled.
 4. **Verify against SAP** on every release you support:
    `uv run python scripts/harvest_lang_texts.py IT --verify --system "<key>"`. If a system is not
    reachable directly, use `--sap-texts <file>` with the results of `--print-sql`. Fix every

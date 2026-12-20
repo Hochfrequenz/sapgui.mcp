@@ -6,7 +6,7 @@ keywords also apply to EN and DE sessions, so the collision guard checks them ag
 """
 
 import dataclasses
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from types import MappingProxyType
 from unittest.mock import AsyncMock
 
@@ -103,18 +103,32 @@ def test_a_core_pack_is_not_a_language_pack() -> None:
 # ---------------------------------------------------------------------------
 
 
+def _normalized(leaf: Leaf) -> tuple[type, frozenset[str]]:
+    """A leaf's kind and variants (patterns) ignoring order, case and the ``fold``/``word`` flags.
+
+    Limit: an extra variant still makes a leaf differ from EN, so a copy padded with one more word is not caught.
+    """
+    values = leaf.patterns if isinstance(leaf, RegexText) else leaf.variants  # Text and Template have variants
+    return type(leaf), frozenset(value.casefold() for value in values)
+
+
+def _equals_en(leaf: Leaf, reference: Leaf) -> bool:
+    return _normalized(leaf) == _normalized(reference)
+
+
 def _check_provisional_lists(pack: CorePack) -> None:
-    """``pending`` and ``same_as_en`` name real fields, are disjoint, and list exactly the fields equal to EN."""
+    """Listed paths are real and disjoint; no EN copy is unlisted; ``same_as_en`` is exactly EN.
+
+    ``pending`` may also hold guessed (non-EN) values: it means "not verified on a live logon yet".
+    """
     paths = {path for path, _ in iter_leaves(pack)}
     listed = pack.pending | pack.same_as_en
     assert listed <= paths, f"unknown paths: {sorted(listed - paths)}"
     assert not pack.pending & pack.same_as_en, f"in both lists: {sorted(pack.pending & pack.same_as_en)}"
     reference = lang.pack_for("EN")
-    equal = {path for path, leaf in iter_leaves(pack) if leaf == resolve(reference, path)}
-    assert equal == listed, (
-        f"equal to EN but unlisted: {sorted(equal - listed)}; "
-        f"listed but no longer equal to EN: {sorted(listed - equal)}"
-    )
+    equal = {path for path, leaf in iter_leaves(pack) if _equals_en(leaf, resolve(reference, path))}
+    assert equal <= listed, f"equal to EN but unlisted: {sorted(equal - listed)}"
+    assert pack.same_as_en <= equal, f"in same_as_en but no longer equal to EN: {sorted(pack.same_as_en - equal)}"
 
 
 def _with_en_values(pack: CorePack, paths: frozenset[str], **lists: frozenset[str]) -> CorePack:
@@ -173,9 +187,52 @@ def test_the_check_rejects_an_en_value_that_is_not_listed() -> None:
         _check_provisional_lists(dataclasses.replace(_provisional(), pending=frozenset({"popup.type_info"})))
 
 
-def test_the_check_rejects_a_listed_path_that_no_longer_equals_en() -> None:
-    with pytest.raises(AssertionError, match="no longer equal to EN"):
-        _check_provisional_lists(dataclasses.replace(_provisional(), pending=_PENDING | {"popup.type_confirm"}))
+def test_the_check_rejects_a_same_as_en_entry_that_no_longer_equals_en() -> None:
+    with pytest.raises(AssertionError, match="same_as_en but no longer equal to EN"):
+        _check_provisional_lists(dataclasses.replace(_provisional(), same_as_en=_SAME | {"popup.type_confirm"}))
+
+
+def test_the_check_accepts_a_guessed_non_en_value_in_pending() -> None:
+    guessed = dataclasses.replace(_provisional(), pending=_PENDING | {"popup.type_confirm"})
+    assert "popup.type_confirm" not in {p for p, leaf in iter_leaves(guessed) if leaf == resolve(EN, p)}
+    _check_provisional_lists(guessed)
+
+
+def _en_leaf_with(path: str, **changes: object) -> CorePack:
+    """The provisional pack with the EN leaf at ``path`` changed (variants given as a tuple)."""
+    pack = _provisional()
+    section_name, field_name = path.split(".")
+    section = getattr(pack, section_name)
+    leaf = dataclasses.replace(getattr(section, field_name), **changes)
+    return dataclasses.replace(pack, **{section_name: dataclasses.replace(section, **{field_name: leaf})})
+
+
+@pytest.mark.parametrize(
+    "disguise",
+    [
+        lambda en: {"variants": tuple(reversed(en.variants))},
+        lambda en: {"variants": tuple(v.upper() for v in en.variants)},
+        lambda en: {"fold": not en.fold, "word": not en.word},
+    ],
+    ids=["reordered", "other case", "flipped flags"],
+)
+def test_a_disguised_en_copy_still_counts_as_en_and_must_be_listed(
+    disguise: Callable[[Text], dict[str, object]],
+) -> None:
+    path = "popup.type_info"
+    en_leaf = resolve(EN, path)
+    assert isinstance(en_leaf, Text)
+    changed = disguise(en_leaf)
+    disguised = _en_leaf_with(path, **changed)
+    with pytest.raises(AssertionError, match="equal to EN but unlisted"):
+        _check_provisional_lists(dataclasses.replace(disguised, pending=frozenset(), same_as_en=_SAME))
+    _check_provisional_lists(disguised)  # listed in pending, it passes
+
+
+def test_the_en_comparison_covers_regex_text_and_ignores_an_extra_variant_only_by_design() -> None:
+    assert _equals_en(RegexText(("B", "a"), fold=False), RegexText(("A", "b")))
+    assert not _equals_en(RegexText(("a",)), Text(("a",)))
+    assert not _equals_en(Text(("a", "extra")), Text(("a",)))  # the documented limit
 
 
 def test_the_provisional_lists_do_not_disturb_the_walkers() -> None:

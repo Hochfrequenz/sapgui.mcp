@@ -62,7 +62,7 @@ class LoginResult(ToolResult):
             "login, popups and the language-independent tools work, but the transaction tools that "
             "read screen labels (SE16, SE24, SM37, ST22, ...) fail with an unsupported-language error. "
             "'provisional': like 'core', but some popup, activation or key texts are still unverified "
-            "English placeholders, so treat it as experimental; it becomes 'core' once they are verified. "
+            "(English placeholders or guesses), so treat it as experimental; it becomes 'core' once they are verified. "
             "'none': no pack at all; the transaction tools fail the same way and popups in this "
             "language may not be classified. None when the logon language could not be read."
         ),
