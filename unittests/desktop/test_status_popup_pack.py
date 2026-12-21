@@ -82,6 +82,12 @@ def test_desktop_popup_type_in_every_language(title: str, message: str, expected
         ("No se pudo activar", False),
         ("El objeto no está activado", False),
         ("El objeto no fue activado", False),
+        ("El objeto no se ha activado", False),  # EU 838
+        ("El objeto se ha grabado pero no se ha activado", False),  # EU 833
+        ("Objeto(s) activado(s)/generado(s), se han producido errores", False),  # EU 841
+        ("Asistente de modificación no activado", False),  # EU 534
+        ("El objeto se ha activado", True),  # EU 832
+        ("Objeto(s) activado(s)/generado(s)", True),  # EU 840
         ("El objeto no pudo activarse", False),
         ("Objeto inactivado", False),
     ],
@@ -124,6 +130,7 @@ _REAL_TITLES = (
     "Abweichende Original- und Anmeldesprache",
     "Originalsprache und Anmeldesprache",
     "Different original and logon languages",
+    "Idioma original e idioma acceso son distintos",
 )
 
 

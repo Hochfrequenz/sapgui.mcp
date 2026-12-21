@@ -4,9 +4,9 @@ PROVISIONAL. Verified on an ES logon and live in every session through ``lang.un
 "Error" popup title, the confirmation texts ("Sí" / "No" and the two confirmation popup titles
 "Abandonar actualización atributos" and "Finaliz.editor"), the inactive-objects popup title, the
 debugger window title, the "maintain in original language" button, the activation success text
-("activado"), the information popup title ("Información"), and the key names Ctrl, Alt, Escape, Mayús
+("activado"), the information popup title ("Información"), the original-language dialog title, and the key names Ctrl, Alt, Escape, Mayús
 (Shift) and Enter ("Enter" in the main toolbar, "Intro" in selection dialogs). The abapGit texts are
-EN on purpose (``same_as_en``). The fields in ``pending`` (``original_language_hint``, the Delete key
+EN on purpose (``same_as_en``). The fields in ``pending`` (the Delete key
 name and the failing-activation fragments) are not read on a live ES logon yet:
 read each one from the SAP GUI screen (see ``ADDING_A_LANGUAGE.md``, core pack, step 3), replace it and
 remove it from ``pending``. While ``pending`` is not empty, ``sap_login`` reports ``provisional``.
@@ -40,14 +40,12 @@ ES = CorePack(
             "popup.abapgit_no_task",
         }
     ),
-    # Not read on a live ES logon yet. While any remain, ES is reported as "provisional". The
-    # original_language_hint value is an EN placeholder (the original-language popup did not appear for an
-    # EN-master object on an ES logon). Delete is not in any tooltip read so far. activation_denied is a guess
-    # from message texts: in SE38 a failed activation shows a popup titled "Error al activar", not a status
-    # bar text, so the status bar text of a failure is still unread.
+    # Not read on a live ES logon yet. While any remain, ES is reported as "provisional". Delete is not in any
+    # tooltip read so far. activation_denied comes from the ES texts of message class EU in T100 (the same
+    # texts the status bar shows), not from a failed activation seen on screen: in SE38 a failed activation
+    # shows a popup titled "Error al activar" (EU 837), not a status bar text.
     pending=frozenset(
         {
-            "popup.original_language_hint",
             "status_type.activation_denied",
             "keys.names[Delete]",
         }
@@ -64,7 +62,10 @@ ES = CorePack(
         type_confirm=Text(("Sí", "No", "Abandonar actualización atributos", "Finaliz.editor"), word=True),
         # Verified on an ES logon: the popup title is "Objetos inactivos de <usuario>".
         inactive_objects=Text(("Objetos inactivos",), fold=False),
-        original_language_hint=RegexText((r"original[\s\S]*language", r"language[\s\S]*original")),
+        # Verified on an ES logon: SE93 in change mode on an EN-master transaction opens a dialog titled
+        # "Idioma original e idioma acceso son distintos" with the buttons "Actual.idioma maestro",
+        # "Modif.idioma maestro" and "Cancelar".
+        original_language_hint=RegexText((r"idioma\s+original[\s\S]*idioma\s+acceso",)),
         # Verified on an ES logon: D021T, SAPLSETX 0100 PUSH1, language ES.
         maintain_in_original=Text(("Actual.idioma maestro",)),
         abapgit_error_keywords=Text(("not found",)),
@@ -73,9 +74,11 @@ ES = CorePack(
         abapgit_transport_required=Text(("transport required",)),
         abapgit_no_task=Text(("no modifiable task", "has no task")),
     ),
-    # Verified on an ES logon: "Objeto(s) activado(s)" after an activation. The denying fragments
-    # come from the ES message texts seen so far ("no ha sido activado", T100 AD 048) and from the
-    # usual negations; "desactivado" contains "activado", so it is listed as a denial too.
+    # Verified on an ES logon: "Objeto(s) activado(s)" after an activation (EU 822). The denying fragments
+    # come from the ES texts of message class EU in T100 that contain "activado" or "activar" ("El objeto no se
+    # ha activado" EU 838, "...pero no se ha activado" EU 833, "...se han producido errores" EU 841, "Asistente
+    # de modificación no activado" EU 534), from "no ha sido activado" (T100 AD 048) and from the usual
+    # negations; "desactivado" and "inactivado" contain "activado", so they are listed as denials too.
     status_type=StatusTypeSection(
         activation_confirmed=Text(("activado",)),
         activation_denied=Text(
@@ -90,6 +93,7 @@ ES = CorePack(
                 "desactivado",
                 "no se pudo",
                 "con errores",
+                "se han producido errores",
                 "fallid",
             )
         ),
