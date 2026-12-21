@@ -54,6 +54,8 @@ def any_session(request: pytest.FixtureRequest) -> Any:
         ("Abandonar actualización atributos", "", PopupType.CONFIRM),  # ES, verified on DE1
         ("Finaliz.editor", "¿Grabar antes de finaliz.editor?", PopupType.CONFIRM),  # ES, verified on DE1
         ("Error", "Indique un valor", PopupType.ERROR),  # ES title of the "Indique un valor" popup
+        ("Información", "No existen objetos que cumplan los criterios de selección", PopupType.INFO),  # ES, verified on DE1
+        ("Error al activar", "", PopupType.ERROR),  # ES title of the failed-activation popup
     ],
 )
 def test_desktop_popup_type_in_every_language(title: str, message: str, expected: PopupType) -> None:
@@ -102,6 +104,8 @@ def test_spanish_is_reported_as_provisional_while_fields_are_pending() -> None:
         ("Save (Ctrl+S)", "Ctrl+S"),
         ("Beenden (Umschalt+F3)", "Shift+F3"),
         ("Weiter (Eingabe)", "Enter"),
+        ("Continuar (Enter)", "Enter"),  # ES, main toolbar tooltip on DE1
+        ("Ejecutar (Intro)", "Enter"),  # ES, selection dialog tooltip on DE1
         ("Löschen (Entf)", "Delete"),
         ("Sortieren (Strg+Umschalt+F4)", "Ctrl+Shift+F4"),
         ("Menü (Alt+F10)", "Alt+F10"),

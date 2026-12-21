@@ -4,9 +4,10 @@ PROVISIONAL. Verified on an ES logon and live in every session through ``lang.un
 "Error" popup title, the confirmation texts ("Sí" / "No" and the two confirmation popup titles
 "Abandonar actualización atributos" and "Finaliz.editor"), the inactive-objects popup title, the
 debugger window title, the "maintain in original language" button, the activation success text
-("activado"), and the key names Ctrl, Alt, Escape and Mayús (Shift). The abapGit texts are
-EN on purpose (``same_as_en``). The fields in ``pending`` (``type_info``, ``original_language_hint``, the
-Enter and Delete key names and the failing-activation fragments) are not read on a live ES logon yet:
+("activado"), the information popup title ("Información"), and the key names Ctrl, Alt, Escape, Mayús
+(Shift) and Enter ("Enter" in the main toolbar, "Intro" in selection dialogs). The abapGit texts are
+EN on purpose (``same_as_en``). The fields in ``pending`` (``original_language_hint``, the Delete key
+name and the failing-activation fragments) are not read on a live ES logon yet:
 read each one from the SAP GUI screen (see ``ADDING_A_LANGUAGE.md``, core pack, step 3), replace it and
 remove it from ``pending``. While ``pending`` is not empty, ``sap_login`` reports ``provisional``.
 """
@@ -39,23 +40,24 @@ ES = CorePack(
             "popup.abapgit_no_task",
         }
     ),
-    # Not read on a live ES logon yet. While any remain, ES is reported as "provisional". The type_info and
-    # original_language_hint values are EN placeholders (no ES information popup seen; the original-language
-    # popup did not appear for an EN-master object on an ES logon). activation_denied is a guess from message
-    # texts and stays here until the status bar text of a failed activation is read.
+    # Not read on a live ES logon yet. While any remain, ES is reported as "provisional". The
+    # original_language_hint value is an EN placeholder (the original-language popup did not appear for an
+    # EN-master object on an ES logon). Delete is not in any tooltip read so far. activation_denied is a guess
+    # from message texts: in SE38 a failed activation shows a popup titled "Error al activar", not a status
+    # bar text, so the status bar text of a failure is still unread.
     pending=frozenset(
         {
-            "popup.type_info",
             "popup.original_language_hint",
             "status_type.activation_denied",
-            "keys.names[Enter]",
             "keys.names[Delete]",
         }
     ),
     popup=PopupSection(
         # Verified on an ES logon: the title of the "Indique un valor" popup is "Error".
         type_error=Text(("Error",)),
-        type_info=Text(("Information",)),
+        # Verified on an ES logon: F4 in SE38 with a filter that matches nothing opens a popup titled
+        # "Información" ("No existen objetos que cumplan los criterios de selección").
+        type_info=Text(("Información",)),
         # Verified on an ES logon: the "Abandonar actualización atributos" popup has the buttons "Sí" / "No",
         # and "Finaliz.editor" ("¿Grabar antes de finaliz.editor?") has "Sí" / "No" / "Cancelar".
         # The two titles are listed because the classifier never sees the button labels.
@@ -103,7 +105,9 @@ ES = CorePack(
                 Key.CTRL: Text(("Ctrl",), word=True),
                 Key.SHIFT: Text(("Mayús",), word=True),
                 Key.ALT: Text(("Alt",), word=True),
-                Key.ENTER: Text(("Enter",), word=True),
+                # Verified on an ES logon (desktop GUI): "Continuar (Enter)" in the main toolbar and
+                # "Ejecutar (Intro)" in selection dialogs.
+                Key.ENTER: Text(("Enter", "Intro"), word=True),
                 Key.DELETE: Text(("Delete",), word=True),
                 Key.ESCAPE: Text(("Escape", "Esc"), word=True),
             }
