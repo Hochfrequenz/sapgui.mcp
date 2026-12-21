@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING, Literal, TypeVar
 
 from sapguimcp.lang.de import DE
 from sapguimcp.lang.en import EN
+from sapguimcp.lang.es import ES
 from sapguimcp.lang.invariant import INVARIANT, Invariant
 from sapguimcp.lang.it import IT
 from sapguimcp.lang.schema import CorePack, LanguagePack, UniversalView, merge, sections
@@ -69,8 +70,8 @@ P = TypeVar("P", LanguagePack, CorePack)
 _PACKS: dict[str, LanguagePack] = {pack.code: pack for pack in (DE, EN, IT)}
 """Registered packs in registration order (the order of :func:`supported_languages`)."""
 
-_CORE_PACKS: dict[str, CorePack] = {}
-"""Registered core packs (#1081): languages that have only the ``universal()`` sections. None ships yet."""
+_CORE_PACKS: dict[str, CorePack] = {ES.code: ES}
+"""Registered core packs (#1081): languages that have only the ``universal()`` sections. ES is provisional."""
 
 _views: dict[str, LanguagePack] = {}
 """Merged session views by language code. Packs hold mappings and are not hashable."""

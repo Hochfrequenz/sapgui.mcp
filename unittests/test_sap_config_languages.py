@@ -1,12 +1,13 @@
 """``get_sap_config`` passes the server's own supported languages to sap-mcp-config."""
 
 import json
+import re
 from pathlib import Path
 from typing import get_args
 
 import pytest
 
-from sapguimcp.lang import _register_for_tests, supported_languages
+from sapguimcp.lang import _register_for_tests, logon_languages, supported_languages
 from sapguimcp.models import config as config_module
 from sapguimcp.utils import SapLanguage
 from unittests.lang.synthetic_pack import CORE_CODE, core_pack, synthetic_pack
@@ -62,7 +63,9 @@ def test_config_accepts_every_registered_pack_language(monkeypatch: pytest.Monke
     monkeypatch.setattr(config_module, "load_sap_config", fake_load)
     with _register_for_tests(synthetic_pack()):
         config_module.get_sap_config()
-    assert seen == [("DE", "EN", "IT", "XX")]
+        expected = logon_languages()  # full packs, then core packs: the loader gets all of them
+    assert "XX" in expected
+    assert seen == [expected]
 
 
 def test_config_accepts_a_core_pack_language(config_file: Path) -> None:
@@ -74,7 +77,9 @@ def test_config_accepts_a_core_pack_language(config_file: Path) -> None:
 
 def test_unsupported_language_fails_loudly(config_file: Path) -> None:
     _write(config_file, language="FR")
-    with pytest.raises(ValueError, match=r'language must be one of "DE", "EN", "IT"') as excinfo:
+    # The message lists the logon languages sorted (full and core packs alike), so the expectation follows the packs.
+    listed = ", ".join(f'"{code}"' for code in sorted(logon_languages()))
+    with pytest.raises(ValueError, match=re.escape(f"language must be one of {listed}")) as excinfo:
         config_module.get_sap_config()
     assert "not-a-real-password" not in str(excinfo.value)
     assert config_module._sap_config is None  # failure is not cached  # pylint: disable=protected-access
