@@ -51,14 +51,14 @@ def any_session(request: pytest.FixtureRequest) -> Any:
         ("Salvare i dati?", "Sì", PopupType.CONFIRM),  # non-ASCII variant still bounded as a word
         ("Bestätigungsabfrage", "", PopupType.UNKNOWN),  # whole words only: compounds no longer count
         ("Confirmation", "", PopupType.UNKNOWN),
-        ("Abandonar actualización atributos", "", PopupType.CONFIRM),  # ES, verified on DE1
-        ("Finaliz.editor", "¿Grabar antes de finaliz.editor?", PopupType.CONFIRM),  # ES, verified on DE1
+        ("Abandonar actualización atributos", "", PopupType.CONFIRM),  # verified on an ES logon
+        ("Finaliz.editor", "¿Grabar antes de finaliz.editor?", PopupType.CONFIRM),  # verified on an ES logon
         ("Error", "Indique un valor", PopupType.ERROR),  # ES title of the "Indique un valor" popup
         (
             "Información",
             "No existen objetos que cumplan los criterios de selección",
             PopupType.INFO,
-        ),  # ES, verified on DE1
+        ),  # verified on an ES logon
         ("Error al activar", "", PopupType.ERROR),  # ES title of the failed-activation popup
     ],
 )
@@ -79,7 +79,7 @@ def test_desktop_popup_type_in_every_language(title: str, message: str, expected
         ("La classe non è stata attivata", False),
         ("Gli oggetti non sono stati attivati", False),
         ("Le classi non sono state attivate", False),
-        ("Objeto(s) activado(s)", True),  # ES, verified on DE1
+        ("Objeto(s) activado(s)", True),  # verified on an ES logon
         ("Programa ZFOO se ha grabado", False),
         ("Objeto desactivado", False),
         ("Objeto no ha sido activado", False),
@@ -114,8 +114,8 @@ def test_spanish_is_reported_as_provisional_while_fields_are_pending() -> None:
         ("Save (Ctrl+S)", "Ctrl+S"),
         ("Beenden (Umschalt+F3)", "Shift+F3"),
         ("Weiter (Eingabe)", "Enter"),
-        ("Continuar (Enter)", "Enter"),  # ES, main toolbar tooltip on DE1
-        ("Ejecutar (Intro)", "Enter"),  # ES, selection dialog tooltip on DE1
+        ("Continuar (Enter)", "Enter"),  # ES, main toolbar tooltip on an ES logon
+        ("Ejecutar (Intro)", "Enter"),  # ES, selection dialog tooltip on an ES logon
         ("Löschen (Entf)", "Delete"),
         ("Sortieren (Strg+Umschalt+F4)", "Ctrl+Shift+F4"),
         ("Menü (Alt+F10)", "Alt+F10"),
