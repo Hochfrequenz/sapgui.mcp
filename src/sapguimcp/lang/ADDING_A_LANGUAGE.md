@@ -154,9 +154,11 @@ These are lessons from migrating DE and EN (#1044, PRs #1055–#1061):
   shared test system.
 - **The logon language is also the master language of new objects.** An object created on an ES
   logon gets master language ES, so the original-language popups need an object created on a
-  different logon first. Creating an EN-master object on an EN logon and then changing, saving and
-  activating it on an ES logon (DE1) did not show an original-language popup, so that text may
-  need another trigger.
+  different logon first. Not every editor asks: on an ES logon an EN-master program in SE38
+  showed no dialog, SE11 only an information popup, and SE93 in change mode on an EN-master
+  transaction opened the "Different original and logon languages" dialog (ES: "Idioma original e
+  idioma acceso son distintos"). Open such an object in change mode and cancel, instead of
+  creating test objects.
 - **Known limitation:** `tools/breakpoint_tools.py` is not migrated (#1025) and still expects DE
   or EN.
 
