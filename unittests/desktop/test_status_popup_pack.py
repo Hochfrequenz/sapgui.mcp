@@ -54,7 +54,11 @@ def any_session(request: pytest.FixtureRequest) -> Any:
         ("Abandonar actualización atributos", "", PopupType.CONFIRM),  # ES, verified on DE1
         ("Finaliz.editor", "¿Grabar antes de finaliz.editor?", PopupType.CONFIRM),  # ES, verified on DE1
         ("Error", "Indique un valor", PopupType.ERROR),  # ES title of the "Indique un valor" popup
-        ("Información", "No existen objetos que cumplan los criterios de selección", PopupType.INFO),  # ES, verified on DE1
+        (
+            "Información",
+            "No existen objetos que cumplan los criterios de selección",
+            PopupType.INFO,
+        ),  # ES, verified on DE1
         ("Error al activar", "", PopupType.ERROR),  # ES title of the failed-activation popup
     ],
 )

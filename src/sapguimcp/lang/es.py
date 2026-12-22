@@ -4,9 +4,9 @@ PROVISIONAL. Verified on an ES logon and live in every session through ``lang.un
 "Error" popup title, the confirmation texts ("Sí" / "No" and the two confirmation popup titles
 "Abandonar actualización atributos" and "Finaliz.editor"), the inactive-objects popup title, the
 debugger window title, the "maintain in original language" button, the activation success text
-("activado"), the information popup title ("Información"), the original-language dialog title, and the key names Ctrl, Alt, Escape, Mayús
-(Shift) and Enter ("Enter" in the main toolbar, "Intro" in selection dialogs). The abapGit texts are
-EN on purpose (``same_as_en``). The fields in ``pending`` (the Delete key
+("activado"), the information popup title ("Información"), the original-language dialog title, and
+the key names Ctrl, Alt, Escape, Mayús (Shift) and Enter ("Enter" in the main toolbar, "Intro" in
+selection dialogs). The abapGit texts are EN on purpose (``same_as_en``). The fields in ``pending`` (the Delete key
 name and the failing-activation fragments) are not read on a live ES logon yet:
 read each one from the SAP GUI screen (see ``ADDING_A_LANGUAGE.md``, core pack, step 3), replace it and
 remove it from ``pending``. While ``pending`` is not empty, ``sap_login`` reports ``provisional``.
