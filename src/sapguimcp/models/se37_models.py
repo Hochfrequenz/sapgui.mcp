@@ -36,8 +36,13 @@ class SE37Parameter(BaseModel):
         default=None,
         description=(
             "Typing method (LIKE, TYPE or TYPE REF TO); None for an untyped parameter, or when the typing "
-            "text on the screen was not recognised"
+            "text on the screen was not recognised (then typing_text holds it). Also None when the typing "
+            "column was not found (see the warnings of the entry)"
         ),
+    )
+    typing_text: str | None = Field(
+        default=None,
+        description="Typing cell as SAP shows it, set only when it is no known typing method; otherwise None",
     )
     reference_type: str = Field(description="Reference type (data element, structure, etc.)")
     default_value: str | None = Field(default=None, description="Default value (import parameters)")
@@ -66,6 +71,7 @@ class SE37Entry(BaseModel):
     tables_parameters: list[SE37Parameter] = Field(default_factory=list, description="Tables parameters")
     exceptions: list[SE37Exception] = Field(default_factory=list, description="Exceptions")
     is_rfc_enabled: bool = Field(default=False, description="Whether function module is RFC-enabled")
+    warnings: list[str] = Field(default_factory=list, description="What could not be read from the screen")
     retrieved_at: AwareDatetime = Field(description="When the data was retrieved")
 
 
