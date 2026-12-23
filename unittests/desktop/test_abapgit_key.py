@@ -208,7 +208,7 @@ async def test_success_reports_the_repository_name_and_sends_only_p_key() -> Non
 @pytest.mark.anyio
 async def test_pull_by_name_never_changes_repo_name() -> None:
     result, _ = await _pull(StatusBarInfo(type="S", message="Pull successful: OTHER"), repo="MINE", key=None)
-    assert (result.success, result.repo_name) == (True, "MINE")
+    assert (result.success, result.repo_name) == (False, "MINE")  # another repository (#1228), same name
 
 
 @pytest.mark.parametrize(
