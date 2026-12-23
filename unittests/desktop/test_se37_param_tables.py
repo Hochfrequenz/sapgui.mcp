@@ -8,17 +8,23 @@ from __future__ import annotations
 
 import asyncio
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
 from fastmcp import FastMCP
 
 from sapguimcp import lang
+from sapguimcp.backend.desktop import DesktopBackend
 from sapguimcp.backend.desktop._element_finder import _flatten
-from sapguimcp.models.se37_models import SE37Parameter
-from sapguimcp.tools.se37_tools import _parse_se37_params, _read_se37_table_control, register_se37_tools
-
-if TYPE_CHECKING:
-    import pytest
+from sapguimcp.models.sap_results import ScreenInfo, StatusBarInfo
+from sapguimcp.models.se37_models import SE37Entry, SE37Parameter
+from sapguimcp.tools.se37_tools import (
+    _lookup_fm_desktop,
+    _parse_se37_params,
+    _read_se37_table_control,
+    register_se37_tools,
+)
 
 # Column titles of the signature table controls on a German logon (Columns(c).Title)
 _TITLES = [
@@ -158,6 +164,75 @@ def test_an_unknown_typing_cell_is_reported_as_no_typing_and_logged(caplog: pyte
     assert any("typing" in record.getMessage() for record in caplog.records)
 
 
+def test_an_unrecognised_typing_text_is_returned_as_shown_and_only_then() -> None:
+    """(#1235): the caller can tell an unrecognised typing from an untyped parameter."""
+    odd, untyped, typed = _parse_rows(
+        [
+            ("IV_ODD", "Type line of", "T", "", False, False, ""),
+            ("IV_ANY", "", "", "", False, False, ""),
+            ("IV_LIKE", "LIKE", "SY-SUBRC", "", False, False, ""),
+        ]
+    )
+
+    assert (odd.typing, odd.typing_text) == (None, "Type line of")
+    assert (untyped.typing, untyped.typing_text) == (None, None)
+    assert (typed.typing, typed.typing_text) == ("LIKE", None)
+
+
+async def _lookup_with_tabs(import_rows: list[dict[str, str]], export_rows: list[dict[str, str]]) -> SE37Entry:
+    """Run the lookup of one function module whose tabs show the given rows (header and screen faked)."""
+    backend = MagicMock(spec=DesktopBackend)
+    backend.fill_field = AsyncMock()
+    backend.press_key = AsyncMock()
+    backend.wait_for_ready = AsyncMock()
+    backend.wait_for_condition = AsyncMock(return_value=True)
+    backend.get_screen_info = AsyncMock(
+        side_effect=[ScreenInfo(title="Initial", url="sap://s"), ScreenInfo(title="Display ZFM", url="sap://s")]
+    )
+    backend.get_status_bar = AsyncMock(return_value=StatusBarInfo(type="S", message=""))
+    backend.require_session = MagicMock(return_value=MagicMock())
+    backend.click_tab = AsyncMock()
+    backend.com = MagicMock()
+    backend.com.run = AsyncMock(side_effect=[{}, import_rows])  # header of the attributes tab, import tab
+    tabs = AsyncMock(side_effect=[export_rows, [], [], []])  # export, changing, tables, exceptions
+    with patch("sapguimcp.tools.se37_tools._read_tab_rows", new=tabs), lang.use("DE"):
+        entry = await _lookup_fm_desktop(backend, "ZFM", lang.current("test"))
+    assert isinstance(entry, SE37Entry)
+    return entry
+
+
+@pytest.mark.anyio
+async def test_a_missing_typing_column_gives_one_warning() -> None:
+    """One per function module, however many parameters and tabs lack the column (#1235)."""
+    rows = [{"Parametername": "IV_A"}, {"Parametername": "IV_B"}]
+
+    entry = await _lookup_with_tabs(rows, [{"Parametername": "EV_C"}])
+
+    assert [(p.name, p.typing, p.typing_text) for p in entry.import_parameters] == [
+        ("IV_A", None, None),
+        ("IV_B", None, None),
+    ]
+    (warning,) = entry.warnings
+    assert "typing column" in warning
+
+
+@pytest.mark.anyio
+async def test_a_missing_typing_column_on_one_tab_is_warned_about() -> None:
+    entry = await _lookup_with_tabs([{"Parametername": "IV_A", "Typisierung": "TYPE"}], [{"Parametername": "EV_C"}])
+
+    assert len(entry.warnings) == 1
+
+
+@pytest.mark.anyio
+async def test_an_untyped_parameter_gives_no_warning() -> None:
+    rows = [{"Parametername": "IV_ANY", "Typisierung": ""}]
+
+    entry = await _lookup_with_tabs(rows, [])
+
+    (param,) = entry.import_parameters
+    assert (param.typing, param.typing_text, entry.warnings) == (None, None, [])
+
+
 def test_both_meanings_of_a_null_typing_are_described() -> None:
     """In the result schema and in the tool description (#1221)."""
     mcp = FastMCP("test")
@@ -166,3 +241,5 @@ def test_both_meanings_of_a_null_typing_are_described() -> None:
     for description in (SE37Parameter.model_fields["typing"].description or "", tool.description or ""):
         assert "untyped" in description
         assert "not recognised" in description
+    assert "typing_text" in (tool.description or "")
+    assert "warnings" in (tool.description or "")
