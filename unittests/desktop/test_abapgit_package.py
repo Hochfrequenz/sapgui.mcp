@@ -157,7 +157,7 @@ async def test_a_status_that_names_another_repository_is_not_a_success(name: str
     for fragment in (repr(name), repr(shown), "may have been pulled"):
         assert fragment in (result.error or "")
     assert "Nothing was pulled" not in (result.error or "")
-    assert result.repo_name == shown
+    assert result.repo_name == name  # the description: it names the chosen repository
 
 
 @pytest.mark.anyio
@@ -323,6 +323,57 @@ async def test_a_skipped_offline_repository_is_mentioned() -> None:
     without, _ = await _pull(_listing(REPO))
     assert "offline repository of the same package was skipped" in (with_offline.message or "")
     assert "offline" not in (without.message or "")
+
+
+# --- next steps (#1229) ---------------------------------------------------------------------------------------------
+
+
+@pytest.mark.anyio
+async def test_several_matches_with_keys_say_to_pass_key() -> None:
+    result, backend = await _pull(_listing(REPO, _row("SECOND", "Z_FOO", "000000000077")))
+    _assert_nothing_pulled(result, backend, "Pass key")
+
+
+@pytest.mark.anyio
+async def test_several_matches_without_keys_do_not_ask_for_a_key() -> None:
+    result, backend = await _pull(_listing(_row("A", "Z_FOO", None), _row("B", "Z_FOO", None)))
+    _assert_nothing_pulled(result, backend, "Pass repo", "update Z_ABAPGIT_PULL_MCP_SHORTCUT")
+    assert "Pass key" not in (result.error or "")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("key", "step"), [("000000000012", "pass key"), (None, "pass repo")])
+async def test_an_unlistable_repository_names_a_step_the_report_supports(key: str | None, step: str) -> None:
+    row = _row("MY_REPO", "Z_FOO", key)
+    result, backend = await _pull(_listing(row, "X~~Z_BAR~refs/heads/main~~~"))
+    _assert_nothing_pulled(result, backend, step)
+
+
+@pytest.mark.anyio
+async def test_a_garbled_row_names_a_next_step() -> None:
+    result, backend = await _pull(_listing(REPO, "a~b~https://github.com/org/x~Z_FOO~refs/heads/main~~~"))
+    _assert_nothing_pulled(result, backend, "pass repo", "Rename")
+
+
+@pytest.mark.anyio
+async def test_an_incomplete_list_names_a_next_step() -> None:
+    result, backend = await _pull(_listing(REPO, total=2))
+    _assert_nothing_pulled(result, backend, "Retry", "pass repo")
+
+
+@pytest.mark.anyio
+async def test_an_unreliable_list_without_total_does_not_suggest_repo() -> None:
+    result, backend = await _pull(_listing(REPO, total=None), problems=["gap while stitching line 3"])
+    _assert_nothing_pulled(result, backend, "Retry", "update Z_ABAPGIT_PULL_MCP_SHORTCUT")
+    assert "pass repo" not in (result.error or "").lower()
+
+
+@pytest.mark.anyio
+async def test_the_same_key_twice_and_an_offline_repository_name_a_next_step() -> None:
+    twice, _ = await _pull(_listing(REPO, _row("OTHER", "Z_BAR", "000000000012")))
+    assert "Pass repo" in (twice.error or "")
+    offline, _ = await _pull(_listing(_row("OFF", "Z_FOO", url="", offline="X")))
+    assert "ZIP" in (offline.error or "")
 
 
 # --- selectors and input --------------------------------------------------------------------------------------------
