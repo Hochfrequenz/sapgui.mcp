@@ -36,7 +36,7 @@ from fastmcp.utilities.types import Image
 from mcp.types import ToolAnnotations
 
 from sapguimcp import lang
-from sapguimcp.backend.desktop._key_mapping import canonical_key_name
+from sapguimcp.backend.desktop._key_mapping import canonical_key_name, key_to_vkey
 from sapguimcp.backend.manager import get_backend
 from sapguimcp.lang.schema import Key
 from sapguimcp.mcp_session import get_mcp_session_id
@@ -105,7 +105,7 @@ _SHORTCUT_PATTERN = re.compile(r"(.+)\s+\(([^)]+)\)$")
 
 _FUNCTION_KEY = re.compile(r"^f\d{1,2}$", re.IGNORECASE)
 _MODIFIERS = (Key.CTRL, Key.SHIFT, Key.ALT)
-_SPECIAL_KEYS = (Key.ENTER, Key.DELETE, Key.ESCAPE)
+_SPECIAL_KEYS = (Key.ENTER, Key.DELETE, Key.ESCAPE, Key.PAGE_UP, Key.PAGE_DOWN)
 
 
 def _canonical_shortcut(shortcut: str) -> str | None:
@@ -116,7 +116,7 @@ def _canonical_shortcut(shortcut: str) -> str | None:
 
     Valid shortcuts are:
     - a function key (F1-F12)
-    - a special key alone (Enter, Delete, Escape and their localized names)
+    - a special key alone (Enter, Delete, Escape, PageUp, PageDown and their localized names)
     - anything with a modifier (Ctrl, Shift, Alt and their localized names) as a whole word
     """
     names = lang.universal().keys.names
@@ -174,6 +174,15 @@ def parse_shortcut_from_title(title: str) -> ShortcutInfo | None:
         return None
 
     return ShortcutInfo(action=action, shortcut=canonical)
+
+
+def _can_be_pressed(shortcut: str) -> bool:
+    """Whether ``sap_press_key`` can send ``shortcut``: SAP has no key code for e.g. ``Delete`` or ``Alt+F10``."""
+    try:
+        key_to_vkey(shortcut)
+    except KeyError:
+        return False
+    return True
 
 
 # =============================================================================
@@ -1082,7 +1091,8 @@ def register_sap_tools(mcp: FastMCP) -> None:  # pylint: disable=too-many-statem
         titles like "Person anlegen (F5)" or "Speichern (Strg+S)".
 
         Use this tool to discover shortcuts BEFORE attempting button clicks.
-        Then use sap_press_key to execute the shortcut.
+        Then use sap_press_key to execute the shortcut. Shortcuts it cannot send
+        (e.g. Delete or Alt+F10) are not listed; click those buttons instead.
 
         Args:
             session: Session ID (e.g., "s1", "s2"). None uses primary session.
@@ -1107,7 +1117,7 @@ def register_sap_tools(mcp: FastMCP) -> None:  # pylint: disable=too-many-statem
 
             for title in titles:
                 shortcut_info: ShortcutInfo | None = parse_shortcut_from_title(title)
-                if shortcut_info is None:
+                if shortcut_info is None or not _can_be_pressed(shortcut_info.shortcut):
                     continue
 
                 # Skip duplicates

@@ -77,6 +77,8 @@ class Key(StrEnum):
     ENTER = "Enter"
     DELETE = "Delete"
     ESCAPE = "Escape"
+    PAGE_UP = "PageUp"
+    PAGE_DOWN = "PageDown"
 
 
 def canonical(entries: Mapping[S, Text]) -> Mapping[S, Text]:

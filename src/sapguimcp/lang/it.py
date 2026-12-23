@@ -42,6 +42,9 @@ IT = LanguagePack(
             "keys.names[Alt]",
             "keys.names[Ctrl]",
             "keys.names[Escape]",
+            # No Italian source: SAP Help shows the page keys in English ("PgUp", "PgDn")
+            "keys.names[PageUp]",
+            "keys.names[PageDown]",
             "popup.abapgit_no_task",
             "popup.abapgit_transport_required",
             "se24.interface_label",
@@ -103,6 +106,8 @@ IT = LanguagePack(
                 Key.ENTER: Text(("Invio", "Enter", "Inserimento"), word=True),
                 Key.DELETE: Text(("Cancellare", "Delete"), word=True),
                 Key.ESCAPE: Text(("Escape", "Esc"), word=True),
+                Key.PAGE_UP: Text(("PageUp", "Page Up", "PgUp"), word=True),
+                Key.PAGE_DOWN: Text(("PageDown", "Page Down", "PgDn"), word=True),
             }
         ),
     ),

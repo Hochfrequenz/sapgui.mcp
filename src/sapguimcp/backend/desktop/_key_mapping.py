@@ -43,10 +43,6 @@ _VKEY_MAP: dict[str, int] = {
 _MODIFIER_ORDER = tuple(modifier.value.lower() for modifier in (Key.CTRL, Key.SHIFT, Key.ALT))
 
 
-# Other spellings of a key: "Control" outside SAP, "PgUp" and "PgDn" in SAP's documentation of the list status
-_ALIASES = {"control": "ctrl", "pgup": "pageup", "page up": "pageup", "pgdn": "pagedown", "page down": "pagedown"}
-
-
 def canonical_key_name(name: str) -> str:
     """The English name of a key name of any language pack (``Strg`` -> ``Ctrl``), else ``name`` stripped.
 
@@ -62,7 +58,8 @@ def canonical_key_name(name: str) -> str:
 def _normalize(key: str) -> str:
     """``key`` in the spelling of the ``_VKEY_MAP`` keys: lower case, English names, no spaces around ``+``."""
     parts = [canonical_key_name(part).lower() for part in key.split("+")]
-    parts = [_ALIASES.get(part, part) for part in parts]
+    # "Control" is no pack's name, but the common spelling of Ctrl outside SAP
+    parts = [Key.CTRL.value.lower() if part == "control" else part for part in parts]
     *modifiers, last = parts
     if all(modifier in _MODIFIER_ORDER for modifier in modifiers):
         modifiers.sort(key=_MODIFIER_ORDER.index)
