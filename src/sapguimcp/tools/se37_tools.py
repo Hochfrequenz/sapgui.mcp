@@ -358,7 +358,9 @@ def register_se37_tools(mcp: FastMCP) -> None:
             "USE THIS instead of sap_transaction('SE37') - faster and returns structured data. "
             "Returns function module signature including import/export/changing/tables parameters "
             "and exceptions. Supports single FM or list of FMs. "
-            "Each parameter includes: name, typing (LIKE, TYPE or TYPE REF TO; null if untyped), reference type, "
+            "Each parameter includes: name, typing (LIKE, TYPE or TYPE REF TO; "
+            "null if untyped or if the typing text was not recognised), "
+            "reference type, "
             "default value, optional flag, and description."
         ),
     )
