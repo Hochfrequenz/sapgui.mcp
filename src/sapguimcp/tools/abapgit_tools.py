@@ -921,11 +921,16 @@ async def _read_report_screen_desktop(desktop: "DesktopBackend", read_problems: 
 
 
 def _is_garbled_row(line: str) -> bool:
-    """True for a repository row whose fields are shifted, e.g. by a ``~`` inside a repository name."""
+    """True for a repository row whose fields are shifted or cut, e.g. by a ``~`` inside a repository name.
+
+    A report without the key field writes 7 fields, so one ``~`` gives 8 with something else than a key last.
+    """
     parts = line.strip().split("~")
     if len(parts) < 4 or _LIST_TOTAL_LINE.match(line.strip()):
         return False
-    return len(parts) > 8 or (len(parts) > 6 and parts[6].strip().upper() not in ("", "X"))
+    if len(parts) > 8 or (len(parts) == 8 and _list_key(parts[7]) is None):
+        return True
+    return len(parts) > 6 and parts[6].strip().upper() not in ("", "X")
 
 
 async def _abapgit_list_repos(backend: "DesktopBackend") -> AbapGitListResult:
@@ -1001,11 +1006,17 @@ async def _read_repo_list(backend: "DesktopBackend") -> tuple[AbapGitListResult,
 
         doubt: str | None = None
         if total is None:
-            doubt = "the report writes no TOTAL header, so the completeness of the list cannot be verified"
+            doubt = (
+                "the report writes no TOTAL header, so the completeness of the list cannot be verified. "
+                "Update Z_ABAPGIT_PULL_MCP_SHORTCUT to a current version"
+            )
         elif skipped:
-            doubt = f"{skipped} registered repositories cannot be listed, one of them may belong to the package"
+            doubt = (
+                f"{skipped} registered repositories cannot be listed, one of them may belong to the package. "
+                "To pull a listed repository, pass key (from sap_abapgit_list_repos) instead of package"
+            )
         elif any(_is_garbled_row(line) for line in (raw_output or "").splitlines()):
-            doubt = "a row of the list is garbled (a `~` in a repository name shifts its fields)"
+            doubt = "a row of the list is garbled (cut, or a `~` in a repository name shifts its fields)"
         listed = AbapGitListResult(
             success=True, repos=list(repos), total_count=len(repos) + skipped, matched_count=len(repos)
         )
@@ -1091,6 +1102,8 @@ _KEY_NOT_FOUND_HINT = (
     " The key may belong to an offline repository or not exist on this system; list the repositories to check."
 )
 _NAME_FROM_STATUS = re.compile(r"Pull successful: (?:branch=\S+ repo=(?P<b>\S+)|(?!branch=)(?P<n>\S+))")
+# like _NAME_FROM_STATUS, but takes the whole rest, so that a name with blanks can be compared as well
+_NAME_FROM_STATUS_TO_END = re.compile(r"Pull successful: (?:branch=\S+ repo=(?P<b>.+)|(?!branch=)(?P<n>.+))")
 _MAX_TRUSTED_MESSAGE = 70  # the status bar holds about 73 characters: a longer text may be cut
 _MAX_TRUSTED_NAME = 45  # the report cuts every message field at 50 characters
 
@@ -1191,11 +1204,12 @@ def _find_by_package(repos: list[AbapGitRepoInfo], package: str) -> AbapGitRepoI
 
 async def _resolve_package(
     backend: "DesktopBackend", package: str
-) -> tuple[AbapGitRepoInfo, str | None, str | None] | str:
-    """Pick the pull target for ``package`` from the repository list: ``(chosen, repo, key)`` or an error."""
+) -> tuple[AbapGitRepoInfo, str | None, str | None, str] | str:
+    """Pick the pull target for ``package`` from the list: ``(chosen, repo, key, remark)`` or an error."""
     listed, doubt = await _read_repo_list(backend)
     if not listed.success:
-        return f"The repository list could not be read completely: {listed.error}"
+        error = (listed.error or "").replace("The repositories that were read are returned, the", "The")
+        return f"The repository list could not be read completely: {error}"
     if doubt:
         return f"The repository list cannot be used to choose a pull target: {doubt}."
     # A result straight from the read only holds AbapGitRepoInfo (summaries are built by the list filters).
@@ -1206,7 +1220,25 @@ async def _resolve_package(
     selector = _selector_for(chosen, repos)
     if isinstance(selector, str):
         return selector
-    return chosen, *selector
+    skipped = any(entry.is_offline and entry.package.upper() == package.upper() for entry in repos)
+    return chosen, *selector, " An offline repository of the same package was skipped." if skipped else ""
+
+
+def _other_name_in_status(message: str, chosen_name: str) -> str | None:
+    """The repository name in a success status if it cannot be ``chosen_name``, else None.
+
+    Case is ignored. The report and the status bar cut long texts, so a name that may be cut only has to be the
+    start of the chosen one.
+    """
+    text = message.strip()
+    match = _NAME_FROM_STATUS_TO_END.fullmatch(text)
+    if match is None:
+        return None
+    shown = match.group("b") or match.group("n")
+    may_be_cut = len(text) >= _MAX_TRUSTED_MESSAGE or len(shown) >= _MAX_TRUSTED_NAME
+    expected = chosen_name.casefold()
+    same = expected.startswith(shown.casefold()) if may_be_cut else expected == shown.casefold()
+    return None if same else shown
 
 
 async def _pull_by_package(  # pylint: disable=too-many-arguments,too-many-positional-arguments
@@ -1243,12 +1275,22 @@ async def _pull_by_package(  # pylint: disable=too-many-arguments,too-many-posit
     if isinstance(resolved, str):
         return failed(f"{resolved} Nothing was pulled.")
 
-    chosen, repo, key = resolved
+    chosen, repo, key, remark = resolved
     result = await _abapgit_pull_via_api(backend, repo, trkorr, username, pat, branch, key)
     note = f"repository {chosen.name!r} (key {chosen.key or 'unknown'}) of package {chosen.package}"
+    other = _other_name_in_status(result.message or "", chosen.name) if result.success else None
+    if other is not None:
+        return AbapGitActionResult.failure_result(
+            action="pull",
+            repo_name=other,
+            error=(
+                f"The report says it pulled {other!r}, but the chosen one was {note}. Something else may have been "
+                f"pulled: check both repositories in abapGit and the transport. Status: {result.message}"
+            ),
+        )
     result.repo_name = chosen.name
     if result.success:
-        result.message = f"Chosen {note}. {result.message}"
+        result.message = f"Chosen {note}.{remark} {result.message}"
     else:
         hint = (result.error or "").replace("sap_abapgit_pull(key=...", "sap_abapgit_pull(package=...")
         hint = hint.replace("sap_abapgit_pull(repo=...", "sap_abapgit_pull(package=...")
@@ -1447,6 +1489,7 @@ def register_abapgit_tools(mcp: FastMCP) -> None:
                      that list is verifiably complete and exactly one online repository has this package;
                      several matches are listed in the error. It is then pulled by its key (by unique URL or
                      name if the report lists no key). `repo_name` and `message` say which repository was chosen.
+                     If the report's status names another repository, the result is a failure naming both.
                      A registration changed between the list and the pull (a few seconds) is not noticed.
             session: Session ID (e.g., "s1", "s2"). None uses primary session.
             agent_id: Agent identifier for binding check. Optional.

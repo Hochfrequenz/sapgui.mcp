@@ -129,14 +129,52 @@ async def test_package_case_is_ignored_as_sap_does() -> None:
 
 @pytest.mark.anyio
 async def test_namespace_package_is_accepted() -> None:
-    result, _ = await _pull(_listing(_row("R", "/ABC/PKG")), package="/ABC/PKG")
+    result, _ = await _pull(_listing(_row("MY_REPO", "/ABC/PKG")), package="/ABC/PKG")
     assert result.success, result.error
 
 
+def _success(message: str) -> StatusBarInfo:
+    return StatusBarInfo(type="S", message=message)
+
+
+LONG_NAME = "N" * 60
+
+
 @pytest.mark.anyio
-async def test_the_name_from_the_list_wins_over_the_status_text() -> None:
-    result, _ = await _pull(_listing(REPO), StatusBarInfo(type="S", message="Pull successful: SOMETHING_ELSE"))
-    assert result.repo_name == "MY_REPO"
+@pytest.mark.parametrize(
+    ("name", "status"),
+    [
+        ("MY_REPO", "Pull successful: SOMETHING_ELSE"),
+        ("MY_REPO", "Pull successful: MY_REPO_2"),
+        ("MY_REPO", "Pull successful: MY_REP"),  # short and complete: a different repository
+        (LONG_NAME, "Pull successful: " + "N" * 49 + "X"),
+    ],
+)
+async def test_a_status_that_names_another_repository_is_not_a_success(name: str, status: str) -> None:
+    result, _ = await _pull(_listing(_row(name, "Z_FOO")), _success(status))
+    assert not result.success
+    shown = status.removeprefix("Pull successful: ")
+    for fragment in (repr(name), repr(shown), "may have been pulled"):
+        assert fragment in (result.error or "")
+    assert "Nothing was pulled" not in (result.error or "")
+    assert result.repo_name == shown
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("name", "status"),
+    [
+        ("MY_REPO", "Pull successful: my_repo"),
+        ("My Repo", "Pull successful: My Repo"),
+        (LONG_NAME, "Pull successful: " + "N" * 50),  # the report cuts a field at 50 characters
+        (LONG_NAME, "Pull successful: branch=refs/heads/feature/x repo=" + "n" * 23),  # cut by the status bar
+        ("MY_REPO", "Pull successful: branch=refs/heads/very/long/br"),  # cut before the name
+    ],
+)
+async def test_a_cut_or_differently_cased_name_is_still_the_chosen_one(name: str, status: str) -> None:
+    result, _ = await _pull(_listing(_row(name, "Z_FOO")), _success(status))
+    assert result.success, result.error
+    assert result.repo_name == name
 
 
 @pytest.mark.anyio
@@ -236,6 +274,10 @@ async def test_offline_repository_beside_an_online_one_is_left_alone() -> None:
         # a "~" in a name shifts every field of the row
         (_listing(REPO, "a~b~https://github.com/org/x~Z_FOO~refs/heads/main~~someone~~000000000014"), None, "garbled"),
         (_listing(REPO, "a~b~https://github.com/org/x~Z_FOO~refs/heads/main~~someone~"), None, "garbled"),
+        # report versions with TOTAL but without the key field: a never-pulled "a~b" has 8 fields
+        (_listing(REPO, "a~b~https://github.com/org/x~Z_FOO~refs/heads/main~~~"), None, "garbled"),
+        # a cut key
+        (_listing(REPO, _row("X", "Z_BAR", "0000000")), None, "garbled"),
     ],
 )
 async def test_an_unverified_list_pulls_nothing(raw: str, problems: list[str] | None, fragment: str) -> None:
@@ -249,6 +291,38 @@ async def test_a_failing_list_read_pulls_nothing() -> None:
     with patch.object(abapgit_tools, "_read_report_screen", AsyncMock(side_effect=RuntimeError("boom"))):
         result = await _abapgit_pull_via_api(backend, None, "TRK1", None, None, package="Z_FOO")
     _assert_nothing_pulled(result, backend, "boom")
+
+
+@pytest.mark.anyio
+async def test_a_list_without_total_header_asks_for_an_update_and_not_for_repo() -> None:
+    result, backend = await _pull(_listing(REPO, total=None))
+    _assert_nothing_pulled(result, backend, "Update Z_ABAPGIT_PULL_MCP_SHORTCUT")
+    assert "repo=" not in (result.error or "")
+    assert "pass repo" not in (result.error or "")
+    assert ".." not in (result.error or "")
+
+
+@pytest.mark.anyio
+async def test_an_unlistable_repository_points_to_pull_by_key() -> None:
+    result, backend = await _pull(_listing(REPO, "X~~Z_BAR~refs/heads/main~~~"))
+    _assert_nothing_pulled(result, backend, "pass key")
+    assert ".." not in (result.error or "")
+
+
+@pytest.mark.anyio
+async def test_an_incomplete_list_does_not_claim_to_return_repositories() -> None:
+    result, backend = await _pull(_listing(REPO, total=2))
+    _assert_nothing_pulled(result, backend, "incomplete")
+    assert "are returned" not in (result.error or "")
+
+
+@pytest.mark.anyio
+async def test_a_skipped_offline_repository_is_mentioned() -> None:
+    offline = _row("OFF", "Z_FOO", "000000000099", url="", offline="X")
+    with_offline, _ = await _pull(_listing(offline, REPO))
+    without, _ = await _pull(_listing(REPO))
+    assert "offline repository of the same package was skipped" in (with_offline.message or "")
+    assert "offline" not in (without.message or "")
 
 
 # --- selectors and input --------------------------------------------------------------------------------------------

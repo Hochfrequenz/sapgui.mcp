@@ -76,7 +76,7 @@ If you know the package but not the repository, pass `package`:
 sap_abapgit_pull(package="Z_MYAPP", trkorr="DEVK900123")
 ```
 
-The package must be the repository's own package, written out in full (case does not matter): no substring, no wildcard, and a sub-package does not select the repository of its parent. The tool reads the repository list first and pulls only if exactly one online repository has this package; otherwise it pulls nothing and says why (several matches are listed with name, package and key). It also pulls nothing if the list cannot be proven complete: an incomplete or garbled read, registered repositories that cannot be listed, or a report version that writes no `TOTAL` header. `repo_name` and `message` say which repository was chosen.
+The package must be the repository's own package, written out in full (case does not matter): no substring, no wildcard, and a sub-package does not select the repository of its parent. The tool reads the repository list first and pulls only if exactly one online repository has this package; otherwise it pulls nothing and says why (several matches are listed with name, package and key). It also pulls nothing if the list cannot be proven complete: an incomplete or garbled read, registered repositories that cannot be listed, or a report version that writes no `TOTAL` header. `repo_name` and `message` say which repository was chosen. If the report's status names another repository than the chosen one, the result is a failure that names both, because something else may have been pulled.
 
 To pull a branch other than the one selected for the repository, pass `branch`:
 
