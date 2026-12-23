@@ -20,6 +20,18 @@ _VKEY_MAP: dict[str, int] = {
     **{f"shift+f{i}": 12 + i for i in range(1, 13)},
     **{f"ctrl+f{i}": 24 + i for i in range(1, 13)},
     **{f"ctrl+shift+f{i}": 36 + i for i in range(1, 13)},
+    # 49 to 69 are not in the table
+    **{
+        key: vkey
+        for vkey, key in enumerate(
+            (
+                *(f"ctrl+{char}" for char in ("e", "f", "/", "\\", "n", "o", "x", "c", "v", "z")),
+                *("ctrl+pageup", "pageup", "pagedown", "ctrl+pagedown"),
+                *("ctrl+g", "ctrl+r", "ctrl+p"),
+            ),
+            start=70,
+        )
+    },
     # SAP-conventional aliases (not literal OS keys — see module docstring)
     "escape": 12,  # F12 = Cancel in SAP
     "backspace": 3,  # F3 = Back in SAP
@@ -29,6 +41,10 @@ _VKEY_MAP: dict[str, int] = {
 
 # Modifier order of the _VKEY_MAP entries
 _MODIFIER_ORDER = tuple(modifier.value.lower() for modifier in (Key.CTRL, Key.SHIFT, Key.ALT))
+
+
+# Other spellings of a key: "Control" outside SAP, "PgUp" and "PgDn" in SAP's documentation of the list status
+_ALIASES = {"control": "ctrl", "pgup": "pageup", "page up": "pageup", "pgdn": "pagedown", "page down": "pagedown"}
 
 
 def canonical_key_name(name: str) -> str:
@@ -46,8 +62,7 @@ def canonical_key_name(name: str) -> str:
 def _normalize(key: str) -> str:
     """``key`` in the spelling of the ``_VKEY_MAP`` keys: lower case, English names, no spaces around ``+``."""
     parts = [canonical_key_name(part).lower() for part in key.split("+")]
-    # "Control" is no pack's name, but the common spelling of Ctrl outside SAP
-    parts = [Key.CTRL.value.lower() if part == "control" else part for part in parts]
+    parts = [_ALIASES.get(part, part) for part in parts]
     *modifiers, last = parts
     if all(modifier in _MODIFIER_ORDER for modifier in modifiers):
         modifiers.sort(key=_MODIFIER_ORDER.index)
@@ -60,8 +75,8 @@ def key_to_vkey(key: str) -> int:
     Args:
         key: Key name like "Enter", "F5", "Ctrl+F2", "Escape".
               Case-insensitive. The key names of every language pack ("Strg",
-              "Umschalt", "Eingabe", ...) and "Control" work too, as do spaces
-              around "+" and any order of the modifiers.
+              "Umschalt", "Eingabe", ...), "Control", "PgUp" and "Page Down" work
+              too, as do spaces around "+" and any order of the modifiers.
 
     Returns:
         The SAP VKey number.
@@ -71,5 +86,8 @@ def key_to_vkey(key: str) -> int:
     """
     normalized = _normalize(key)
     if normalized not in _VKEY_MAP:
-        raise KeyError(f"Unknown key '{key}'. Known keys: Enter, F1-F12, Shift+, Ctrl+ and Ctrl+Shift+F1-F12, Escape")
+        raise KeyError(
+            f"Unknown key '{key}'. Known keys: Enter, F1-F12, Shift+, Ctrl+ and Ctrl+Shift+F1-F12, Escape, "
+            "PageUp, PageDown, Ctrl+PageUp, Ctrl+PageDown, Ctrl+ one of C E F G N O P R S V X Z / \\"
+        )
     return _VKEY_MAP[normalized]
