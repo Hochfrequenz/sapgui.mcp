@@ -920,15 +920,16 @@ async def _read_report_screen_desktop(desktop: "DesktopBackend", read_problems: 
     return "\n".join(await desktop.com.run(lambda: _read_list_lines(session, read_problems)))
 
 
-def _is_garbled_row(line: str) -> bool:
+def _is_garbled_row(line: str, width: int = 7) -> bool:
     """True for a repository row whose fields are shifted or cut, e.g. by a ``~`` inside a repository name.
 
-    A report without the key field writes 7 fields, so one ``~`` gives 8 with something else than a key last.
+    ``width`` is the number of fields a complete row has at least: 7 without the key field, 8 with it. A report
+    without the key field writes 7 fields, so one ``~`` gives 8 with something else than a key last.
     """
     parts = line.strip().split("~")
     if len(parts) < 4 or _LIST_TOTAL_LINE.match(line.strip()):
         return False
-    if len(parts) > 8 or (len(parts) == 8 and _list_key(parts[7]) is None):
+    if len(parts) < width or len(parts) > 8 or (len(parts) == 8 and _list_key(parts[7]) is None):
         return True
     return len(parts) > 6 and parts[6].strip().upper() not in ("", "X")
 
@@ -1004,6 +1005,9 @@ async def _read_repo_list(backend: "DesktopBackend") -> tuple[AbapGitListResult,
         if total is None:
             logger.info("The report writes no TOTAL header: the completeness of the list cannot be verified")
 
+        # The TOTAL header of a report with the key field has 8 fields, like its rows.
+        lines = (raw_output or "").splitlines()
+        width = max([7, *(len(line.strip().split("~")) for line in lines if _LIST_TOTAL_LINE.match(line.strip()))])
         doubt: str | None = None
         if total is None:
             doubt = (
@@ -1015,7 +1019,7 @@ async def _read_repo_list(backend: "DesktopBackend") -> tuple[AbapGitListResult,
                 f"{skipped} registered repositories cannot be listed, one of them may belong to the package. "
                 "To pull a listed repository, pass key (from sap_abapgit_list_repos) instead of package"
             )
-        elif any(_is_garbled_row(line) for line in (raw_output or "").splitlines()):
+        elif any(_is_garbled_row(line, width) for line in lines):
             doubt = "a row of the list is garbled (cut, or a `~` in a repository name shifts its fields)"
         listed = AbapGitListResult(
             success=True, repos=list(repos), total_count=len(repos) + skipped, matched_count=len(repos)
@@ -1160,21 +1164,27 @@ def _report_view(value: str) -> str:
     return value.casefold().rstrip("/").removesuffix(".git")
 
 
-def _selector_for(chosen: AbapGitRepoInfo, repos: list[AbapGitRepoInfo]) -> tuple[str | None, str | None] | str:
+def _selector_for(
+    chosen: AbapGitRepoInfo, repos: list[AbapGitRepoInfo], fits: Callable[[str], bool]
+) -> tuple[str | None, str | None] | str:
     """``(repo, key)`` that binds exactly ``chosen`` in the report, or an error message.
 
     The key is the only unique identifier. A report that lists none matches P_REPO against name OR URL, so a
-    URL or name is only used when no other repository answers to it.
+    URL or name is only used when no other repository answers to it. Of those, the first whose pull command
+    ``fits`` is taken; if none does, the pull itself reports the length.
     """
     if chosen.key is not None:
         if sum(repo.key == chosen.key for repo in repos) != 1:
             return f"The list holds key {chosen.key} more than once, so it cannot be trusted."
         return None, chosen.key
-    for value in (chosen.url, chosen.name):
-        wanted = _report_view(value)
-        owners = [repo for repo in repos if wanted in (_report_view(repo.name), _report_view(repo.url))]
-        if len(owners) == 1 and _validate_repo_selector(value) is None:
-            return value, None
+    unique = [
+        value
+        for value in (chosen.url, chosen.name)
+        if sum(_report_view(value) in (_report_view(repo.name), _report_view(repo.url)) for repo in repos) == 1
+        and _validate_repo_selector(value) is None
+    ]
+    if unique:
+        return next((value for value in unique if fits(value)), unique[0]), None
     return (
         f"The list carries no key for {_describe_candidate(chosen)}, and neither its URL nor its name identifies "
         "it uniquely. Update Z_ABAPGIT_PULL_MCP_SHORTCUT to a version that lists the key."
@@ -1203,7 +1213,7 @@ def _find_by_package(repos: list[AbapGitRepoInfo], package: str) -> AbapGitRepoI
 
 
 async def _resolve_package(
-    backend: "DesktopBackend", package: str
+    backend: "DesktopBackend", package: str, fits: Callable[[str], bool]
 ) -> tuple[AbapGitRepoInfo, str | None, str | None, str] | str:
     """Pick the pull target for ``package`` from the list: ``(chosen, repo, key, remark)`` or an error."""
     listed, doubt = await _read_repo_list(backend)
@@ -1217,7 +1227,7 @@ async def _resolve_package(
     chosen = _find_by_package(repos, package)
     if isinstance(chosen, str):
         return chosen
-    selector = _selector_for(chosen, repos)
+    selector = _selector_for(chosen, repos, fits)
     if isinstance(selector, str):
         return selector
     skipped = any(entry.is_offline and entry.package.upper() == package.upper() for entry in repos)
@@ -1261,12 +1271,17 @@ async def _pull_by_package(  # pylint: disable=too-many-arguments,too-many-posit
     if error:
         return failed(error)
     try:
-        # Reject every other bad parameter before SAP is touched: any valid key stands in for the unknown target.
-        checked = _validate_and_prepare_params(None, trkorr, username, pat, branch, "0")
+        # Reject every other bad parameter before SAP is touched: a one-letter name stands in for the unknown target,
+        # it gives the shortest command there is, so nothing that could fit is refused for its length.
+        checked = _validate_and_prepare_params("r", trkorr, username, pat, branch)
         if isinstance(checked, AbapGitActionResult):
             return failed(checked.error or "Invalid parameters")
         lang.current("sap_abapgit_pull")  # an unsupported session language must reach the caller
-        resolved = await _resolve_package(backend, package)
+
+        def fits(value: str) -> bool:
+            return isinstance(_validate_and_prepare_params(value, trkorr, username, pat, branch), PullParams)
+
+        resolved = await _resolve_package(backend, package, fits)
     except lang.UnsupportedLanguageError:
         raise
     except Exception as e:  # pylint: disable=broad-exception-caught

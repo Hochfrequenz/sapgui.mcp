@@ -412,6 +412,12 @@ async def test_abapgit_pull_by_package(backend) -> None:
     await go_home(backend)
     assert result.success, f"Pull by package failed: {result.error}"
     assert result.repo_name == BRANCH_TEST_REPO
+    # the name comes from the list and a warning counts as success: only the last pull time shows that it ran
+    after = await _test_repo(backend)
+    assert after.key == repo.key
+    assert after.last_pull_at is not None
+    # TIMESTAMPL strings (YYYYMMDDhhmmss.fraction, same length): lexicographic order is chronological order
+    assert repo.last_pull_at is None or after.last_pull_at > repo.last_pull_at
 
 
 # ---------------------------------------------------------------------------
