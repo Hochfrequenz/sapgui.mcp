@@ -344,6 +344,9 @@ _EN_DE_TEXTS = (
 )
 """EN/DE screen texts from the popup, status and shortcut tests."""
 
+_EN_DE_BUTTONS = ("Yes", "No", "Cancel", "Ja", "Nein", "Abbrechen", "OK", "Continue", "Weiter")
+"""EN/DE popup button labels."""
+
 _UNIVERSAL = {field.name for field in dataclasses.fields(UniversalView)}
 _OWN = dict(iter_leaves(merge([DE, EN])))
 
@@ -360,14 +363,27 @@ def _matches(leaf: Leaf, text: str) -> bool:
     return any(variant.lower() in text.lower() for variant in leaf.variants)
 
 
+def _is_label(leaf: Leaf, label: str) -> bool:
+    """A button label is compared with the whole label (#1213), never searched in a text."""
+    assert isinstance(leaf, Text)
+    return leaf.equals(label)
+
+
 def _new_matches(leaves: dict[str, Leaf]) -> list[str]:
-    """Texts a field matches although the EN and DE values of the same field do not."""
-    return [
-        f"{path} matches {text!r}"
-        for path, leaf in leaves.items()
-        for text in _EN_DE_TEXTS
-        if _matches(leaf, text) and not _matches(_OWN[path], text)
-    ]
+    """Texts a field matches although the EN and DE values of the same field do not.
+
+    The button labels are checked against EN/DE button labels, every other field against EN/DE texts.
+    """
+    found: list[str] = []
+    for path, leaf in leaves.items():
+        is_button = path.startswith("popup.confirm_buttons[")
+        matches = _is_label if is_button else _matches
+        found += [
+            f"{path} matches {text!r}"
+            for text in (_EN_DE_BUTTONS if is_button else _EN_DE_TEXTS)
+            if matches(leaf, text) and not matches(_OWN[path], text)
+        ]
+    return found
 
 
 @pytest.mark.parametrize("code", [code for code in LOGON if code not in ("DE", "EN")])
@@ -387,6 +403,7 @@ def test_the_guard_covers_every_universal_field() -> None:
         "popup.inactive_objects",
         "popup.original_language_hint",
         "popup.abapgit_transport_required",
+        "popup.confirm_buttons",
         "status_type.activation_denied",
         "session_pages.debugger_window",
         "keys.names",
@@ -401,8 +418,16 @@ def test_the_guard_covers_every_universal_field() -> None:
         ("popup.original_language_hint", RegexText(("gesichert",)), "Daten gesichert"),
         ("popup.abapgit_no_task", Text(("required",)), "Transport required: provide P_TRKORR"),
         ("keys.names[Ctrl]", Text(("Weiter",), word=True), "Weiter (Eingabe)"),
+        ("popup.confirm_buttons[Yes]", Text(("OK",)), "OK"),  # would make every OK/Cancel popup a confirmation
+        ("popup.confirm_buttons[No]", Text(("Cancel",)), "Cancel"),
     ],
 )
 def test_a_colliding_word_fails_the_guard(path: str, leaf: Leaf, text: str) -> None:
     """A word of the new language that also occurs in EN or DE text would change how that text is read."""
     assert f"{path} matches {text!r}" in _new_matches({**_universal_leaves(YY), path: leaf})
+
+
+def test_a_button_label_only_collides_as_a_whole_label() -> None:
+    """A short label such as ``No`` is part of "Note" and "could not"; it matches only a button reading exactly it."""
+    assert _new_matches({"popup.confirm_buttons[Yes]": Text(("Non",))}) == []
+    assert _new_matches({"popup.confirm_buttons[No]": Text(("No",))}) == []  # EN's own label

@@ -8,6 +8,7 @@ from sapguimcp.lang.schema import (
     AbapgitSection,
     CatalogSection,
     CommonSection,
+    ConfirmButton,
     DumpSection,
     JobStatus,
     Key,
@@ -43,6 +44,7 @@ IT = LanguagePack(
             "keys.names[Ctrl]",
             "keys.names[Escape]",
             "popup.abapgit_no_task",
+            "popup.confirm_buttons[No]",
             "popup.abapgit_transport_required",
             "se24.interface_label",
             "se24.interfaces_tab",
@@ -64,6 +66,13 @@ IT = LanguagePack(
         type_error=Text(("Errore",)),
         type_info=Text(("Informazione",)),
         type_confirm=Text(("Confermare", "Sì", "No"), word=True),
+        confirm_buttons=canonical(
+            {
+                ConfirmButton.YES: Text(("Sì",)),
+                ConfirmButton.NO: Text(("No",)),
+                ConfirmButton.CANCEL: Text(("Interrompere",)),
+            }
+        ),
         inactive_objects=Text(("Oggetti inattivi",), fold=False),
         original_language_hint=RegexText(("originale[\\s\\S]*lingua", "lingua[\\s\\S]*originale")),
         maintain_in_original=Text(("Agg. in lingua orig.",)),

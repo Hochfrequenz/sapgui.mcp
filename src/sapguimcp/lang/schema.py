@@ -79,6 +79,14 @@ class Key(StrEnum):
     ESCAPE = "Escape"
 
 
+class ConfirmButton(StrEnum):
+    """The buttons of SAP's yes/no decision popups."""
+
+    YES = "Yes"
+    NO = "No"
+    CANCEL = "Cancel"
+
+
 def canonical(entries: Mapping[S, Text]) -> Mapping[S, Text]:
     """Freeze a canonical mapping (enum member -> ``Text``)."""
     return MappingProxyType(dict(entries))
@@ -104,6 +112,10 @@ class PopupSection:
     Every variant matches only as a whole word (``word=True`` in every pack), so ``Ja`` does not
     match in ``Jahr`` and ``No`` not in ``Note``. Compound or derived words no longer count either:
     ``Bestätigungsabfrage`` and ``Confirmation`` are not confirmations, as on the WebGUI."""
+    confirm_buttons: Mapping[ConfirmButton, Text]
+    """Button labels of a yes/no decision popup (#1213). A popup that no keyword classifies is a
+    confirmation if it has a yes and a no button and no other button than these and cancel. Compared
+    with the whole label, never searched in a text."""
     inactive_objects: Text
     """Title of the "Inactive Objects" popup during activation. ``fold=False``: the WebGUI checks it
     case-sensitively in the ARIA snapshot; the desktop lower-cases both sides itself."""
