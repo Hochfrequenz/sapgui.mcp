@@ -72,6 +72,7 @@ from sapguimcp.models import (
     TableData,
     ToolInfo,
     TransactionResult,
+    UnsendableShortcut,
 )
 from sapguimcp.tools.sap_list_connections_impl import ConnectionListResult, sap_list_connections_impl
 from sapguimcp.tools.sap_login_impl import sap_login_impl
@@ -128,6 +129,14 @@ def _canonical_shortcut(shortcut: str) -> str | None:
     if any(names[key].contains(shortcut) for key in _MODIFIERS):
         return "+".join(canonical_key_name(part) for part in shortcut.split("+"))
     return None
+
+
+def _is_key_combination(shortcut: str) -> bool:
+    """Whether a canonical ``shortcut`` is surely a key: ``nur Alt`` or ``Alt/Neu`` only mention a modifier."""
+    *modifiers, key = (part.strip() for part in shortcut.split("+"))
+    if modifiers:
+        return bool(key) and all(modifier in {m.value for m in _MODIFIERS} for modifier in modifiers)
+    return bool(_FUNCTION_KEY.match(key)) or key in {special.value for special in _SPECIAL_KEYS}
 
 
 def parse_shortcut_from_title(title: str) -> ShortcutInfo | None:
@@ -1074,6 +1083,9 @@ def register_sap_tools(mcp: FastMCP) -> None:  # pylint: disable=too-many-statem
             "Discover keyboard shortcuts available on the current SAP screen. "
             "Use BEFORE clicking buttons - shortcuts like F5, Ctrl+S are faster and more reliable. "
             "Returns action text and key combination for each available shortcut.\n\n"
+            "`shortcuts` holds only keys that sap_press_key can send. `not_sendable` lists the other "
+            "shortcuts found in the button titles, with the key text as SAP shows it (e.g. 'Entf', "
+            "'Alt+F10'): sap_press_key cannot send them, so click those buttons with sap_click_button.\n\n"
             "**Session parameter:**\n"
             '- session=None (default): Uses primary session ("s1")\n'
             '- session="s2": Targets specific session (for parallel agents)'
@@ -1091,8 +1103,7 @@ def register_sap_tools(mcp: FastMCP) -> None:  # pylint: disable=too-many-statem
         titles like "Person anlegen (F5)" or "Speichern (Strg+S)".
 
         Use this tool to discover shortcuts BEFORE attempting button clicks.
-        Then use sap_press_key to execute the shortcut. Shortcuts it cannot send
-        (e.g. Delete or Alt+F10) are not listed; click those buttons instead.
+        Then use sap_press_key to execute the shortcut.
 
         Args:
             session: Session ID (e.g., "s1", "s2"). None uses primary session.
@@ -1102,6 +1113,7 @@ def register_sap_tools(mcp: FastMCP) -> None:  # pylint: disable=too-many-statem
             ShortcutsResult with list of ShortcutInfo objects containing:
             - action: Button/action text (e.g., "Person anlegen")
             - shortcut: Key combination with English key names (e.g., "F5", "Ctrl+S")
+            and in ``not_sendable`` the shortcuts sap_press_key cannot send, as SAP shows them.
         """
         try:
             backend = await get_backend(session=session, agent_id=agent_id, tool_name="sap_get_shortcuts")
@@ -1113,11 +1125,12 @@ def register_sap_tools(mcp: FastMCP) -> None:  # pylint: disable=too-many-statem
 
             # Parse titles/tooltips for shortcuts
             shortcuts: list[ShortcutInfo] = []
+            not_sendable: list[UnsendableShortcut] = []
             seen: set[tuple[str, str]] = set()
 
             for title in titles:
                 shortcut_info: ShortcutInfo | None = parse_shortcut_from_title(title)
-                if shortcut_info is None or not _can_be_pressed(shortcut_info.shortcut):
+                if shortcut_info is None:
                     continue
 
                 # Skip duplicates
@@ -1128,9 +1141,13 @@ def register_sap_tools(mcp: FastMCP) -> None:  # pylint: disable=too-many-statem
                     continue
                 seen.add(key)
 
-                shortcuts.append(shortcut_info)
+                if _can_be_pressed(shortcut_info.shortcut):
+                    shortcuts.append(shortcut_info)
+                elif _is_key_combination(shortcut_info.shortcut):
+                    shown = title.strip().rsplit("(", 1)[1].removesuffix(")").strip()
+                    not_sendable.append(UnsendableShortcut(action=shortcut_info.action, shortcut=shown))
 
-            return ShortcutsResult(shortcuts=shortcuts)
+            return ShortcutsResult(shortcuts=shortcuts, not_sendable=not_sendable)
 
         except Exception as e:  # pylint: disable=broad-exception-caught
             logger.exception("Getting shortcuts")

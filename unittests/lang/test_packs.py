@@ -28,7 +28,7 @@ def test_sections_skip_scalar_pack_fields() -> None:
     names = [name for name, _ in sections(DE)]
     assert "code" not in names
     assert names[0] == "common"
-    assert len(names) == len(dataclasses.fields(LanguagePack)) - 3
+    assert len(names) == len(dataclasses.fields(LanguagePack)) - 4
 
 
 def test_iter_leaves_and_resolve() -> None:

@@ -387,6 +387,9 @@ class LanguagePack:
     spro: SproSection
     st22: St22Section
 
+    pending: frozenset[str] = frozenset()
+    """Field paths not verified for this language (no source for the text). Never also in ``same_as_en``."""
+
 
 @dataclass(frozen=True, slots=True)
 class UniversalView:

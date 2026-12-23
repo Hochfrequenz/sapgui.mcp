@@ -18,8 +18,8 @@ from sapguimcp.tools import sap_tools
 _MODIFIERS = (Key.CTRL, Key.SHIFT, Key.ALT)
 
 
-async def _shortcuts(titles: list[str]) -> dict[str, str]:
-    """The result of the ``sap_get_shortcuts`` tool for buttons with these tooltips: action to shortcut."""
+async def _get_shortcuts(titles: list[str]) -> Any:
+    """The result of the ``sap_get_shortcuts`` tool for buttons with these tooltips."""
     mcp = FastMCP("test")
     sap_tools.register_sap_tools(mcp)
     tool = await mcp.get_tool("sap_get_shortcuts")
@@ -30,7 +30,12 @@ async def _shortcuts(titles: list[str]) -> dict[str, str]:
     ):
         result: Any = await tool.fn()  # type: ignore[attr-defined]
     assert result.success
-    return {info.action: info.shortcut for info in result.shortcuts}
+    return result
+
+
+async def _shortcuts(titles: list[str]) -> dict[str, str]:
+    """The pressable shortcuts for buttons with these tooltips: action to shortcut."""
+    return {info.action: info.shortcut for info in (await _get_shortcuts(titles)).shortcuts}
 
 
 def _every_shortcut_of_every_pack() -> list[str]:
@@ -76,6 +81,58 @@ async def test_shortcuts_without_a_key_code_are_left_out() -> None:
     assert await _shortcuts(["Loeschen (Entf)", "Menue (Alt+F10)", "Ende (Strg+Ende)", "Sichern (Strg+S)"]) == {
         "Sichern": "Ctrl+S"
     }
+
+
+@pytest.mark.anyio
+async def test_shortcuts_without_a_key_code_are_named_as_sap_shows_them() -> None:
+    result = await _get_shortcuts(
+        [
+            "Loeschen (Entf)",
+            "Loeschen (Entf)",
+            "Menue (Alt+F10)",
+            "Vor (Strg+Bild auf)",
+            "Avanti (Ctrl+PagGiù)",
+            "Adelante (Ctrl+AvPág)",
+            "Sichern (Strg+S)",
+        ]
+    )
+    assert [(info.action, info.shortcut) for info in result.not_sendable] == [
+        ("Loeschen", "Entf"),
+        ("Menue", "Alt+F10"),
+        ("Vor", "Strg+Bild auf"),
+        ("Avanti", "Ctrl+PagGiù"),
+        ("Adelante", "Ctrl+AvPág"),
+    ]
+    assert [info.shortcut for info in result.shortcuts] == ["Ctrl+S"]
+
+
+@pytest.mark.anyio
+async def test_bracket_text_that_is_no_shortcut_is_listed_nowhere() -> None:
+    result = await _get_shortcuts(
+        [
+            "Created (2024-01-01)",
+            "Liste (5)",
+            "Auswahl (nur Alt)",
+            "Zeile (Alt: 5)",
+            "Status (Alt/Neu)",
+            "Modus (Alt)",
+            "Summe (Netto+Steuer)",
+        ]
+    )
+    assert not result.shortcuts
+    assert not result.not_sendable
+
+
+@pytest.mark.anyio
+async def test_the_tool_description_explains_not_sendable() -> None:
+    """``description=`` replaces the docstring, so only this text reaches the MCP caller."""
+    mcp = FastMCP("test")
+    sap_tools.register_sap_tools(mcp)
+    tool = await mcp.get_tool("sap_get_shortcuts")
+    assert tool is not None
+    assert tool.description is not None
+    assert "`not_sendable`" in tool.description
+    assert "sap_press_key cannot send" in tool.description
 
 
 @pytest.mark.anyio

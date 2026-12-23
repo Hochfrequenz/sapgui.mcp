@@ -42,9 +42,6 @@ IT = LanguagePack(
             "keys.names[Alt]",
             "keys.names[Ctrl]",
             "keys.names[Escape]",
-            # No Italian source: SAP Help shows the page keys in English ("PgUp", "PgDn")
-            "keys.names[PageUp]",
-            "keys.names[PageDown]",
             "popup.abapgit_no_task",
             "popup.abapgit_transport_required",
             "se24.interface_label",
@@ -55,6 +52,8 @@ IT = LanguagePack(
             "st22.date_field",
         }
     ),
+    # No Italian source: SAP Help shows the page keys in English ("PgUp", "PgDn")
+    pending=frozenset({"keys.names[PageUp]", "keys.names[PageDown]"}),
     common=CommonSection(
         display=Text(("Visualizzare",)),
         not_found=Text(("non è stato trovato", "non trovati")),
