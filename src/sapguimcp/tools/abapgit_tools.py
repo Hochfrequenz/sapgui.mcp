@@ -1284,12 +1284,13 @@ def _check_repo_outcome(result: AbapGitActionResult, status: str | None, params:
         else:
             result.error = f"{result.error} {note}"
         return result
+    also = "" if result.success else f"Also: {result.error} "
     error = (
-        f"The report says it pulled {other!r}, not the requested {repo!r}: {other!r} was probably pulled; {check}. "
-        "Do not simply repeat the call: only if that is the repository you want, call again with its full name."
+        f"The report says it pulled {other!r}, not the requested {repo!r}: {other!r} was probably pulled and its "
+        f"objects overwritten. {also}Next: {check}. If it is the one you wanted, no second call is needed for it. "
+        "If not, do not repeat this call, because this report version may take the first name that contains yours. "
+        "Update Z_ABAPGIT_PULL_MCP_SHORTCUT, or pull the wanted one in abapGit."
     )
-    if not result.success:
-        error = f"{error} Also: {result.error}"
     return AbapGitActionResult.failure_result(action="pull", repo_name=result.repo_name, error=error)
 
 
@@ -1329,16 +1330,22 @@ async def _pull_by_package(  # pylint: disable=too-many-arguments,too-many-posit
 
     chosen, repo, key, remark = resolved
     # the status is compared with the chosen repository here, not with the selector
-    result = await _abapgit_pull_via_api(backend, repo, trkorr, username, pat, branch, key, check_name=False)
+    statuses: list[str] = []
+    result = await _abapgit_pull_via_api(backend, repo, trkorr, username, pat, branch, key, keep_status=statuses)
     note = f"repository {chosen.name!r} (key {chosen.key or 'unknown'}) of package {chosen.package}"
-    other = _other_name_in_status(result.message or "", chosen.name) if result.success else None
+    other = _other_name_in_status(statuses[0], chosen.name) if statuses else None
     if other is not None:
+        selector = f"key={key!r}" if key is not None else f"repo={repo!r}"
+        also = "" if result.success else f"Also: {result.error} "
         return AbapGitActionResult.failure_result(
             action="pull",
             repo_name=chosen.name,
             error=(
-                f"The report says it pulled {other!r}, but the chosen one was {note}. Something else may have been "
-                f"pulled: check both repositories in abapGit and the transport. Status: {result.message}"
+                f"The report says it pulled {other!r}, but the chosen one was {note}: something else may have been "
+                f"pulled and its objects overwritten. {also}Next: check it with "
+                f"sap_abapgit_list_repos(name={other!r}) (last pull time) and the transport. If it is the one you "
+                "wanted, no second call is needed for it. If not, list the repositories again and pull "
+                f"{chosen.name!r} with {selector}."
             ),
         )
     result.repo_name = chosen.name
@@ -1360,7 +1367,7 @@ async def _abapgit_pull_via_api(  # pylint: disable=too-many-arguments,too-many-
     branch: str | None = None,
     key: str | None = None,
     package: str | None = None,
-    check_name: bool = True,
+    keep_status: list[str] | None = None,
 ) -> AbapGitActionResult:
     """Pull changes using the Z_ABAPGIT_PULL_MCP transaction (abapGit ABAP API)."""
     if package is not None:
@@ -1399,8 +1406,10 @@ async def _abapgit_pull_via_api(  # pylint: disable=too-many-arguments,too-many-
         analyzed = await _analyze_pull_result(backend, params.label, t)
         status = analyzed.message  # the branch check drops it on failure
         outcome = await _check_branch_outcome(backend, analyzed, params)
-        if check_name:
+        if keep_status is None:
             outcome = _check_repo_outcome(outcome, status, params)
+        elif status is not None:  # the caller compares the name itself
+            keep_status.append(status)
         return _check_key_outcome(outcome, params)
 
     except lang.UnsupportedLanguageError:
@@ -1494,13 +1503,13 @@ def register_abapgit_tools(mcp: FastMCP) -> None:
             open_world_hint=True,
         ),
         description=(
-            "Pull changes from a remote git repository using abapGit API. "
+            "abapGit pull from a git repository. "
             "WARNING: overwrites local ABAP objects. "
-            "Give one of repo (full name/URL; a part of a name fails), package or key (sap_abapgit_list_repos). "
-            "If a transport is required the error says so: retry with trkorr=... "
-            "If 'status unknown', the pull may have run: check the last pull time before retrying. "
-            "Optional branch switches the repository to that branch persistently (kept only if the pull "
-            "succeeds) and clears a commit pin."
+            "Give one of repo (full name/URL), package (exact) or key (sap_abapgit_list_repos). "
+            "A failed call may still have pulled: old reports pull the first name containing a part. "
+            "If the error asks for a transport, retry with trkorr=... "
+            "If 'status unknown', check the last pull time before retrying. "
+            "Optional branch switches the repository persistently (only on success) and clears a commit pin."
         ),
     )
     async def sap_abapgit_pull(  # pylint: disable=too-many-arguments,too-many-positional-arguments

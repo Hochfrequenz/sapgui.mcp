@@ -325,6 +325,40 @@ async def test_a_skipped_offline_repository_is_mentioned() -> None:
     assert "offline" not in (without.message or "")
 
 
+# --- another name than the chosen one (#1231) ------------------------------------------------------------------------
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("key", "selector"),
+    [("000000000012", "key='000000000012'"), (None, "repo='https://github.com/org/MY_REPO'")],
+)
+async def test_another_name_says_how_to_pull_the_chosen_one_exactly(key: str | None, selector: str) -> None:
+    result, _ = await _pull(_listing(_row("MY_REPO", "Z_FOO", key)), _success("Pull successful: OTHER_ONE"))
+    assert not result.success
+    for fragment in ("no second call is needed", "list the repositories again", selector):
+        assert fragment in (result.error or "")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("status", "screen"),
+    [
+        ("Pull successful: OTHER_ONE", ""),  # no BRANCH~ line: the branch is not confirmed
+        ("Pull successful: branch=refs/heads/feature/x repo=OTHER_ONE", "BRANCH~refs/heads/feature/x"),
+    ],
+)
+async def test_another_name_is_kept_with_and_without_a_confirmed_branch(status: str, screen: str) -> None:
+    backend = _backend(_success(status))
+    with patch.object(abapgit_tools, "_read_report_screen", AsyncMock(side_effect=[_listing(REPO), screen])):
+        result = await _abapgit_pull_via_api(backend, None, "TRK1", None, None, branch="feature/x", package="Z_FOO")
+    assert not result.success
+    assert result.repo_name == "MY_REPO"
+    assert "'OTHER_ONE'" in (result.error or "")
+    assert "may have been pulled" in (result.error or "")
+    assert ("did not confirm branch" in (result.error or "")) is (screen == "")
+
+
 # --- next steps (#1229) ---------------------------------------------------------------------------------------------
 
 
