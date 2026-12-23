@@ -32,13 +32,23 @@ from sapguimcp.tools.sap_tools import register_sap_tools
         ("MAYÚS+F3", 15),
         ("Maiusc+F3", 15),
         ("Strg+F2", 26),
-        ("Strg+Umschalt+F3", 24),
-        ("Control + Shift + F3", 24),
-        ("Umschalt+Strg+F3", 24),
+        ("Strg+Umschalt+F3", 39),
+        ("Control + Shift + F3", 39),
+        ("Umschalt+Strg+F3", 39),
     ],
 )
 def test_localized_and_spaced_names(given: str, vkey: int) -> None:
     assert key_to_vkey(given) == vkey
+
+
+@pytest.mark.parametrize("number", range(1, 13))
+@pytest.mark.parametrize(
+    "spelling",
+    ["Ctrl+Shift+F{}", "Shift+Ctrl+F{}", "control+shift+f{}", "Strg+Umschalt+F{}", "Umsch + Strg + F{}"],
+)
+def test_ctrl_shift_function_keys(spelling: str, number: int) -> None:
+    """VKeys 37 to 48, table GUI_FKEY of the SAP GUI Scripting API (#1220); 13 to 24 are Shift+F1 to F12."""
+    assert key_to_vkey(spelling.format(number)) == 36 + number
 
 
 def test_every_key_name_of_every_pack_means_the_same_key_as_its_english_name() -> None:
