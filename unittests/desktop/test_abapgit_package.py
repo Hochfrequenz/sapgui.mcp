@@ -208,6 +208,34 @@ async def test_the_same_key_twice_in_the_list_pulls_nothing() -> None:
     _assert_nothing_pulled(result, backend, "000000000012")
 
 
+async def _pull_with_branch(raw: str, branch: str) -> Any:
+    backend = _backend(StatusBarInfo(type="S", message=f"Pull successful: branch=refs/heads/{branch} repo=AB"))
+    screens = [raw, f"BRANCH~refs/heads/{branch}"]
+    with patch.object(abapgit_tools, "_read_report_screen", AsyncMock(side_effect=screens)):
+        await _abapgit_pull_via_api(backend, None, "TRK1", None, None, branch=branch, package="Z_FOO")
+    return backend
+
+
+@pytest.mark.anyio
+async def test_without_a_key_the_unique_name_is_sent_if_the_url_makes_the_command_too_long() -> None:
+    backend = await _pull_with_branch(_listing(_row("MY_REPO", "Z_FOO", None)), "b" * 185)
+    assert _pulls(backend) == [f"/nZ_ABAPGIT_PULL_MCP P_REPO=MY_REPO; P_BRANCH={'b' * 185}; P_TRKORR=TRK1;"]
+
+
+@pytest.mark.anyio
+async def test_a_name_shorter_than_a_key_is_not_refused_before_the_list_is_read() -> None:
+    # P_REPO=AB fits into the command, P_KEY=<12 digits> would not
+    backend = await _pull_with_branch(_listing(_row("AB", "Z_FOO", None)), "b" * 190)
+    assert _pulls(backend) == [f"/nZ_ABAPGIT_PULL_MCP P_REPO=AB; P_BRANCH={'b' * 190}; P_TRKORR=TRK1;"]
+
+
+@pytest.mark.anyio
+async def test_a_too_long_url_does_not_fall_back_to_a_shared_name() -> None:
+    raw = _listing(_row("MY_REPO", "Z_FOO", None), _row("my_repo", "Z_BAR", None, "https://github.com/org/x"))
+    backend = await _pull_with_branch(raw, "b" * 185)
+    assert not _pulls(backend)
+
+
 # --- no match, several matches, offline -----------------------------------------------------------------------------
 
 
@@ -283,6 +311,45 @@ async def test_offline_repository_beside_an_online_one_is_left_alone() -> None:
 async def test_an_unverified_list_pulls_nothing(raw: str, problems: list[str] | None, fragment: str) -> None:
     result, backend = await _pull(raw, problems=problems)
     _assert_nothing_pulled(result, backend, fragment)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "damaged",
+    [
+        "MY_REPO~https://github.com/org/MY_REPO~Z_FOO~refs/heads/main",
+        "MY_REPO~https://github.com/org/MY_REPO~Z_FOO~refs/heads/main~",
+        "MY_REPO~https://github.com/org/MY_REPO~Z_FOO~refs/heads/main~~someone",
+    ],
+)
+async def test_a_truncated_row_is_not_a_pull_target(damaged: str) -> None:
+    result, backend = await _pull(_listing(damaged, OTHER))
+    _assert_nothing_pulled(result, backend, "garbled")
+
+
+@pytest.mark.anyio
+async def test_a_truncated_row_of_another_package_pulls_nothing_either() -> None:
+    result, backend = await _pull(_listing(REPO, "X~https://github.com/org/X~Z_FO~refs/heads/main"))
+    _assert_nothing_pulled(result, backend, "garbled")
+
+
+@pytest.mark.anyio
+async def test_a_row_shorter_than_the_header_is_truncated() -> None:
+    # a report with the key writes 8 fields in every line, the header included: 7 fields mean the key was cut off
+    rows = [_row("MY_REPO", "Z_FOO", None), OTHER]
+    result, backend = await _pull("\n".join(["TOTAL~2~~~~~~", *rows]))
+    _assert_nothing_pulled(result, backend, "garbled")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("header", "key"),
+    [("TOTAL~1~~~~~", None), ("TOTAL~1~~~~~~", "000000000012"), ("TOTAL~1~~~~~", "000000000012")],
+)
+async def test_complete_rows_of_all_report_versions_are_accepted(header: str, key: str | None) -> None:
+    result, backend = await _pull(f"{header}\n{_row('MY_REPO', 'Z_FOO', key)}")
+    assert result.success, result.error
+    assert len(_pulls(backend)) == 1
 
 
 @pytest.mark.anyio
