@@ -1261,37 +1261,36 @@ def _other_name_in_status(message: str, chosen_name: str) -> str | None:
     return None if same else shown
 
 
-def _check_repo_outcome(result: AbapGitActionResult, params: PullParams) -> AbapGitActionResult:
+def _check_repo_outcome(result: AbapGitActionResult, status: str | None, params: PullParams) -> AbapGitActionResult:
     """Compare the name in a success status with what the caller passed as ``repo`` (name or URL).
 
-    Where it cannot be told whether both mean the same repository, the pull stays a success that asks to check.
+    ``status`` is the text of the successful pull (None if the pull failed); ``result`` may already be a failure
+    of a later check, which then also has to say which repository the report named.
     """
     repo = params.repo
-    if repo is None or not result.success:
+    if repo is None or status is None:
         return result
     is_url = repo.casefold().startswith("https://")
     # abapGit derives the name of a repository from the last part of its URL
     expected = _report_view(repo).rsplit("/", 1)[-1] if is_url else repo
-    other = _other_name_in_status(result.message or "", expected)
+    other = _other_name_in_status(status, expected)
     if other is None:
         return result
-    # A name can be renamed away from its URL. Reports without a TOTAL header match `repo` as a substring, and a
-    # part that the report cut off cannot be searched.
-    if is_url or repo.casefold() in other.casefold() or len(other) >= _MAX_TRUSTED_NAME:
-        result.message = (
-            f"Check what was pulled: you passed {repo!r}, the report names {other!r}, and it cannot be told whether "
-            "both are the same repository (a report without a TOTAL header matches `repo` as a substring and takes "
-            f"the first hit). Status: {result.message}"
-        )
+    check = f"check it with sap_abapgit_list_repos(name={other!r}) (URL, last pull time) and the transport"
+    if is_url:  # a repository can be renamed in abapGit, so another name may still be the repository of this URL
+        note = f"Check what was pulled: you passed the URL {repo!r}, the report names {other!r}; {check}."
+        if result.success:
+            result.message = f"{note} Status: {status}"  # lang-ok: our own message
+        else:
+            result.error = f"{result.error} {note}"
         return result
-    return AbapGitActionResult.failure_result(
-        action="pull",
-        repo_name=result.repo_name,
-        error=(
-            f"The report says it pulled {other!r}, not the requested {repo!r}. A pull may have happened: check both "
-            f"repositories in abapGit and the transport. Status: {result.message}"
-        ),
+    error = (
+        f"The report says it pulled {other!r}, not the requested {repo!r}: {other!r} was probably pulled; {check}. "
+        "Do not simply repeat the call: only if that is the repository you want, call again with its full name."
     )
+    if not result.success:
+        error = f"{error} Also: {result.error}"
+    return AbapGitActionResult.failure_result(action="pull", repo_name=result.repo_name, error=error)
 
 
 async def _pull_by_package(  # pylint: disable=too-many-arguments,too-many-positional-arguments
@@ -1398,9 +1397,10 @@ async def _abapgit_pull_via_api(  # pylint: disable=too-many-arguments,too-many-
             return _check_key_outcome(popup_error, params)
 
         analyzed = await _analyze_pull_result(backend, params.label, t)
-        if check_name:  # before the branch check, which drops the status text on failure
-            analyzed = _check_repo_outcome(analyzed, params)
+        status = analyzed.message  # the branch check drops it on failure
         outcome = await _check_branch_outcome(backend, analyzed, params)
+        if check_name:
+            outcome = _check_repo_outcome(outcome, status, params)
         return _check_key_outcome(outcome, params)
 
     except lang.UnsupportedLanguageError:
@@ -1496,7 +1496,7 @@ def register_abapgit_tools(mcp: FastMCP) -> None:
         description=(
             "Pull changes from a remote git repository using abapGit API. "
             "WARNING: overwrites local ABAP objects. "
-            "Select exactly one of repo (name/URL), package (exact) or key (from sap_abapgit_list_repos). "
+            "Give one of repo (full name/URL; a part of a name fails), package or key (sap_abapgit_list_repos). "
             "If a transport is required the error says so: retry with trkorr=... "
             "If 'status unknown', the pull may have run: check the last pull time before retrying. "
             "Optional branch switches the repository to that branch persistently (kept only if the pull "
@@ -1525,9 +1525,10 @@ def register_abapgit_tools(mcp: FastMCP) -> None:
         Args:
             repo: abapGit repository name (hyphens allowed, e.g. MY-PROJECT-ABAP) or its full https URL.
                   Matched exactly by the report, not a pattern. Exactly one of `repo`, `package` and `key`;
-                  omit the unused ones, do not pass an empty string. A status that names another repository
-                  is a failure; if it cannot be told whether it is another one (URL against a renamed repository,
-                  part of a name), the pull is a success whose `message` asks to check.
+                  omit the unused ones, do not pass an empty string. Pass the full name: a status that names
+                  another repository is a failure, also if `repo` is only a part of that name (which reports
+                  without a TOTAL header accept; the pull has then already happened). With a URL, another name
+                  is a success whose `message` asks to check, because a repository can be renamed in abapGit.
             trkorr: Transport request (optional, but error if SAP requires it).
                     If pull fails with "Transport required", retry with trkorr.
             username: GitHub username (optional for public repos)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -41,6 +41,10 @@ async def _pull(repo: str, status: str, **kwargs: Any) -> AbapGitActionResult:
         ("MY_REPO", "Pull successful: SOMETHING_ELSE"),
         ("MY_REPO", "Pull successful: MY_REP"),
         ("/ABC/NAME", "Pull successful: /ABC/OTHER"),
+        # reports without TOTAL match `repo` as a substring of the name and take the first hit
+        ("MY_REPO", "Pull successful: MY_REPO_2"),
+        ("MY", "Pull successful: MY_REPO"),
+        ("BEYOND_THE_CUT", "Pull successful: " + "N" * 50),
     ],
 )
 async def test_a_status_naming_another_repository_is_no_success(repo: str, status: str) -> None:
@@ -48,7 +52,13 @@ async def test_a_status_naming_another_repository_is_no_success(repo: str, statu
     shown = status.removeprefix("Pull successful: ")
     assert not result.success
     assert result.repo_name == repo
-    for fragment in (repr(repo), repr(shown), "A pull may have happened"):
+    for fragment in (
+        repr(repo),
+        f"{shown!r} was probably pulled",
+        f"sap_abapgit_list_repos(name={shown!r})",
+        "Do not simply repeat",
+        "full name",
+    ):
         assert fragment in (result.error or "")
 
 
@@ -75,25 +85,57 @@ async def test_the_same_repository_is_a_plain_success(repo: str, status: str) ->
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize(
-    ("repo", "shown"),
-    [
-        ("MY", "MY_REPO"),  # an old report matches substrings and takes the first hit
-        ("MY_REPO", "MY_REPO_2"),
-        (URL, "Renamed in SAP"),
-        ("BEYOND_THE_CUT", "N" * 50),
-    ],
-)
-async def test_an_undecidable_name_stays_a_success_and_asks_to_check(repo: str, shown: str) -> None:
-    result = await _pull(repo, f"Pull successful: {shown}")
+async def test_a_url_against_another_name_stays_a_success_with_a_note() -> None:
+    status = "Pull successful: Renamed in SAP"
+    result = await _pull(URL, status)
     assert result.success, result.error
-    assert result.repo_name == repo
-    for fragment in ("Check what was pulled", repr(repo), repr(shown), f"Pull successful: {shown}"):
+    assert result.repo_name == URL
+    for fragment in (
+        "Check what was pulled",
+        repr(URL),
+        "sap_abapgit_list_repos(name='Renamed in SAP')",
+        "last pull time",
+        status,
+    ):
         assert fragment in (result.message or "")
+    assert "substring" not in (result.message or "")
+
+
+async def _branch_pull(repo: str, status: str, screen: str) -> AbapGitActionResult:
+    backend = _backend(StatusBarInfo(type="S", message=status))
+    with patch.object(abapgit_tools, "_read_report_screen", AsyncMock(return_value=screen)):
+        return await _abapgit_pull_via_api(backend, repo, "TRK1", None, None, branch="feature/x")
+
+
+ECHO = "BRANCH~refs/heads/feature/x"
+ECHOED = "Pull successful: branch=refs/heads/feature/x repo="
 
 
 @pytest.mark.anyio
-async def test_another_name_is_reported_even_if_the_branch_is_not_confirmed() -> None:
-    result = await _pull("MY_REPO", "Pull successful: SOMETHING_ELSE", branch="feature/x")
+@pytest.mark.parametrize(
+    ("status", "screen"),
+    [
+        ("Pull successful: MY_REPO_2", ""),  # an old report ignores P_BRANCH and writes no BRANCH~ line
+        (ECHOED + "MY_REPO_2", ECHO),
+    ],
+)
+async def test_another_name_is_a_failure_with_and_without_a_confirmed_branch(status: str, screen: str) -> None:
+    result = await _branch_pull("MY_REPO", status, screen)
     assert not result.success
-    assert "'SOMETHING_ELSE'" in (result.error or "")
+    assert "'MY_REPO_2' was probably pulled" in (result.error or "")
+    assert ("did not confirm branch" in (result.error or "")) is (screen == "")
+
+
+@pytest.mark.anyio
+async def test_the_note_on_a_url_survives_an_unconfirmed_branch() -> None:
+    result = await _branch_pull(URL, "Pull successful: Renamed in SAP", "")
+    assert not result.success
+    assert "did not confirm branch" in (result.error or "")
+    assert "'Renamed in SAP'" in (result.error or "")
+
+
+@pytest.mark.anyio
+async def test_a_name_cut_in_a_branch_status_is_no_failure() -> None:
+    name = "A_VERY_LONG_REPOSITORY_NAME_THAT_GETS_CUT"
+    result = await _branch_pull(name, (ECHOED + name)[:73], ECHO)
+    assert result.success, result.error
