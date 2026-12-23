@@ -59,7 +59,7 @@ sap_abapgit_pull(repo="YOUR_REPO_NAME", trkorr="DEVK900123", username="github-us
 
 ### Pulling a specific repository by key
 
-abapGit allows two repositories with the same name or URL. To pull exactly one of them, look up its key and pass `key` instead of `repo` (exactly one of the two):
+abapGit allows two repositories with the same name or URL. To pull exactly one of them, look up its key and pass `key` instead of `repo` (exactly one of `repo`, `package` and `key`):
 
 ```
 sap_abapgit_list_repos(name="YOUR_REPO_NAME", compact=True)   # note the 12-digit key
@@ -67,6 +67,16 @@ sap_abapgit_pull(key="000000000012", trkorr="DEVK900123")
 ```
 
 `key` takes 1 to 12 digits (zero-padded to 12) and works with `branch` and `trkorr` like `repo`. It needs the report version with `P_KEY`; an older report fails with a clear message and pulls nothing.
+
+### Pulling by ABAP package
+
+If you know the package but not the repository, pass `package`:
+
+```
+sap_abapgit_pull(package="Z_MYAPP", trkorr="DEVK900123")
+```
+
+The package must be the repository's own package, written out in full (case does not matter): no substring, no wildcard, and a sub-package does not select the repository of its parent. The tool reads the repository list first and pulls only if exactly one online repository has this package; otherwise it pulls nothing and says why (several matches are listed with name, package and key). It also pulls nothing if the list cannot be proven complete: an incomplete or garbled read, registered repositories that cannot be listed, or a report version that writes no `TOTAL` header. `repo_name` and `message` say which repository was chosen.
 
 To pull a branch other than the one selected for the repository, pass `branch`:
 

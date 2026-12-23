@@ -1,0 +1,340 @@
+"""Tests for pulling by ABAP package with ``sap_abapgit_pull(package=...)``."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+from sapguimcp.backend.desktop import DesktopBackend
+from sapguimcp.models.sap_results import StatusBarInfo
+from sapguimcp.tools import abapgit_tools
+from sapguimcp.tools.abapgit_tools import _abapgit_pull_via_api
+
+if TYPE_CHECKING:
+    from sapguimcp.models.abapgit_models import AbapGitActionResult
+
+pytestmark = pytest.mark.usefixtures("lang_de")
+
+OK = StatusBarInfo(type="S", message="Pull successful: MY_REPO")
+
+
+@pytest.fixture(autouse=True)
+def _no_settings_credentials():
+    with patch.object(
+        abapgit_tools, "get_settings", return_value=SimpleNamespace(abapgit_pat=None, github_pat=None, github_user=None)
+    ):
+        yield
+
+
+def _row(name: str, package: str, key: str | None = "000000000001", url: str | None = None, offline: str = "") -> str:
+    url = f"https://github.com/org/{name}" if url is None else url
+    fields = [name, url, package, "refs/heads/main", "", "", offline]
+    if key is not None:
+        fields.append(key)
+    return "~".join(fields)
+
+
+def _listing(*rows: str, total: int | None = -1) -> str:
+    header = [] if total is None else [f"TOTAL~{len(rows) if total == -1 else total}"]
+    return "\n".join([*header, *rows])
+
+
+REPO = _row("MY_REPO", "Z_FOO", "000000000012")
+OTHER = _row("OTHER", "Z_BAR", "000000000013")
+
+
+def _backend(status: StatusBarInfo, list_status: StatusBarInfo | None = None) -> Any:
+    """A backend whose status bar is empty after every OK-code and shows ``status`` after F8 of a pull."""
+    backend = MagicMock(spec=DesktopBackend)
+    sent: list[str] = []
+    executed: list[bool] = [False]
+
+    async def enter(command: str) -> Any:
+        sent.append(command)
+        executed[0] = False
+        return SimpleNamespace(success=True, error=None)
+
+    async def press(_key: str) -> None:
+        executed[0] = True
+
+    async def status_bar() -> StatusBarInfo:
+        if not executed[0]:
+            return StatusBarInfo(type="none", message="")
+        if "P_ACTION=LIST" in sent[-1]:
+            return list_status or StatusBarInfo(type="none", message="")
+        return status
+
+    backend.enter_transaction = AsyncMock(side_effect=enter)
+    backend.press_key = AsyncMock(side_effect=press)
+    backend.get_status_bar = AsyncMock(side_effect=status_bar)
+    backend.wait = AsyncMock()
+    backend.wait_for_ready = AsyncMock()
+    backend.check_popup = AsyncMock(return_value=None)
+    backend.require_session = MagicMock(return_value=MagicMock())
+    backend.sent = sent
+    return backend
+
+
+def _pulls(backend: Any) -> list[str]:
+    """The OK-codes that were sent to pull something (everything but the LIST command)."""
+    return [command for command in backend.sent if "P_ACTION=LIST" not in command]
+
+
+async def _pull(
+    raw: str, status: StatusBarInfo = OK, problems: list[str] | None = None, **kwargs: Any
+) -> tuple[AbapGitActionResult, Any]:
+    backend = _backend(status)
+
+    async def read(_: Any, read_problems: list[str]) -> str:
+        read_problems.extend(problems or [])
+        return raw
+
+    kw: dict[str, Any] = {"repo": None, "trkorr": "TRK1", "username": None, "pat": None, "package": "Z_FOO"}
+    kw.update(kwargs)
+    with patch.object(abapgit_tools, "_read_report_screen", side_effect=read):
+        result = await _abapgit_pull_via_api(backend, **kw)
+    return result, backend
+
+
+def _assert_nothing_pulled(result: AbapGitActionResult, backend: Any, *fragments: str) -> None:
+    assert not result.success
+    assert not _pulls(backend)
+    for fragment in (*fragments, "Nothing was pulled"):
+        assert fragment in (result.error or "")
+
+
+# --- the one match --------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.anyio
+async def test_single_match_is_pulled_by_its_key_and_the_result_names_it() -> None:
+    result, backend = await _pull(_listing(REPO, OTHER))
+    assert result.success, result.error
+    assert _pulls(backend) == ["/nZ_ABAPGIT_PULL_MCP P_KEY=000000000012; P_TRKORR=TRK1;"]
+    assert result.repo_name == "MY_REPO"
+    assert "package Z_FOO" in (result.message or "")
+    assert "'MY_REPO' (key 000000000012)" in (result.message or "")
+    assert "Pull successful: MY_REPO" in (result.message or "")
+
+
+@pytest.mark.anyio
+async def test_package_case_is_ignored_as_sap_does() -> None:
+    result, backend = await _pull(_listing(REPO, OTHER), package="z_foo")
+    assert result.success, result.error
+    assert len(_pulls(backend)) == 1
+
+
+@pytest.mark.anyio
+async def test_namespace_package_is_accepted() -> None:
+    result, _ = await _pull(_listing(_row("R", "/ABC/PKG")), package="/ABC/PKG")
+    assert result.success, result.error
+
+
+@pytest.mark.anyio
+async def test_the_name_from_the_list_wins_over_the_status_text() -> None:
+    result, _ = await _pull(_listing(REPO), StatusBarInfo(type="S", message="Pull successful: SOMETHING_ELSE"))
+    assert result.repo_name == "MY_REPO"
+
+
+@pytest.mark.anyio
+async def test_without_a_key_the_unique_url_is_sent() -> None:
+    result, backend = await _pull(_listing(_row("MY_REPO", "Z_FOO", None), _row("OTHER", "Z_BAR", None)))
+    assert result.success, result.error
+    assert _pulls(backend) == ["/nZ_ABAPGIT_PULL_MCP P_REPO=https://github.com/org/MY_REPO; P_TRKORR=TRK1;"]
+    assert result.repo_name == "MY_REPO"
+
+
+@pytest.mark.anyio
+async def test_without_a_key_a_shared_url_falls_back_to_the_unique_name() -> None:
+    url = "https://github.com/org/shared"
+    raw = _listing(_row("MY_REPO", "Z_FOO", None, url), _row("OTHER", "Z_BAR", None, url + ".git/"))
+    result, backend = await _pull(raw)
+    assert result.success, result.error
+    assert _pulls(backend) == ["/nZ_ABAPGIT_PULL_MCP P_REPO=MY_REPO; P_TRKORR=TRK1;"]
+
+
+@pytest.mark.anyio
+async def test_without_a_key_and_without_a_unique_name_or_url_nothing_is_pulled() -> None:
+    url = "https://github.com/org/shared"
+    raw = _listing(_row("MY_REPO", "Z_FOO", None, url), _row("my_repo", "Z_BAR", None, url))
+    result, backend = await _pull(raw)
+    _assert_nothing_pulled(result, backend, "Z_FOO", "key")
+
+
+@pytest.mark.anyio
+async def test_the_same_key_twice_in_the_list_pulls_nothing() -> None:
+    result, backend = await _pull(_listing(REPO, _row("OTHER", "Z_BAR", "000000000012")))
+    _assert_nothing_pulled(result, backend, "000000000012")
+
+
+# --- no match, several matches, offline -----------------------------------------------------------------------------
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("package", ["Z_FO", "Z_FOO_SUB", "FOO"])
+async def test_only_the_whole_package_matches(package: str) -> None:
+    result, backend = await _pull(_listing(REPO, OTHER), package=package)
+    _assert_nothing_pulled(result, backend, f"No online repository is registered for package {package}", "sub-package")
+    assert result.repo_name == f"package {package}"
+
+
+@pytest.mark.anyio
+async def test_empty_list_pulls_nothing() -> None:
+    result, backend = await _pull(_listing())
+    _assert_nothing_pulled(result, backend, "No online repository")
+
+
+@pytest.mark.anyio
+async def test_several_matches_are_listed_and_nothing_is_pulled() -> None:
+    result, backend = await _pull(_listing(REPO, _row("SECOND", "Z_FOO", None)))
+    _assert_nothing_pulled(
+        result,
+        backend,
+        "2 repositories",
+        "name='MY_REPO', package='Z_FOO', key=000000000012",
+        "name='SECOND', package='Z_FOO', key=unknown",
+    )
+
+
+@pytest.mark.anyio
+async def test_a_long_candidate_list_is_cut_and_says_so() -> None:
+    rows = [_row(f"R{i}", "Z_FOO", f"{i:012d}") for i in range(1, 14)]
+    result, backend = await _pull(_listing(*rows))
+    _assert_nothing_pulled(result, backend, "13 repositories", "3 more")
+
+
+@pytest.mark.anyio
+async def test_offline_repository_is_never_pulled() -> None:
+    result, backend = await _pull(_listing(_row("MY_REPO", "Z_FOO", url="", offline="X"), OTHER))
+    _assert_nothing_pulled(result, backend, "offline")
+
+
+@pytest.mark.anyio
+async def test_offline_repository_beside_an_online_one_is_left_alone() -> None:
+    offline = _row("OFF", "Z_FOO", "000000000099", url="", offline="X")
+    result, backend = await _pull(_listing(offline, REPO))
+    assert result.success, result.error
+    assert "P_KEY=000000000012" in _pulls(backend)[0]
+
+
+# --- the list cannot be trusted -------------------------------------------------------------------------------------
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("raw", "problems", "fragment"),
+    [
+        (_listing(REPO, total=2), None, "incomplete"),
+        (_listing(REPO), ["gap while stitching line 3"], "could not be read reliably"),
+        # an online repository without URL is counted by the report but cannot be listed: it may share the package
+        (_listing(REPO, "X~~Z_FOO~refs/heads/main~~~"), None, "cannot be listed"),
+        (_listing(REPO, total=None), None, "TOTAL"),
+        ("", None, "TOTAL"),
+        # a "~" in a name shifts every field of the row
+        (_listing(REPO, "a~b~https://github.com/org/x~Z_FOO~refs/heads/main~~someone~~000000000014"), None, "garbled"),
+        (_listing(REPO, "a~b~https://github.com/org/x~Z_FOO~refs/heads/main~~someone~"), None, "garbled"),
+    ],
+)
+async def test_an_unverified_list_pulls_nothing(raw: str, problems: list[str] | None, fragment: str) -> None:
+    result, backend = await _pull(raw, problems=problems)
+    _assert_nothing_pulled(result, backend, fragment)
+
+
+@pytest.mark.anyio
+async def test_a_failing_list_read_pulls_nothing() -> None:
+    backend = _backend(OK)
+    with patch.object(abapgit_tools, "_read_report_screen", AsyncMock(side_effect=RuntimeError("boom"))):
+        result = await _abapgit_pull_via_api(backend, None, "TRK1", None, None, package="Z_FOO")
+    _assert_nothing_pulled(result, backend, "boom")
+
+
+# --- selectors and input --------------------------------------------------------------------------------------------
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "package",
+    ["", " ", " Z_FOO", "Z_FOO ", "Z_FOO\n", "Z FOO", "Z_*", "Z_FO?", "Z%", "Z_FOO;P_REPO=X", "Z" * 31, "ZÄ"],
+)
+async def test_invalid_package_never_touches_sap(package: str) -> None:
+    result, backend = await _pull(_listing(REPO), package=package)
+    assert not result.success
+    assert (result.error or "").startswith("Invalid package:")
+    assert result.repo_name == "package"
+    assert not backend.sent
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "others",
+    [{"repo": "R"}, {"repo": ""}, {"key": "12"}, {"repo": "R", "key": "12"}],
+)
+async def test_package_together_with_another_selector_never_touches_sap(others: dict[str, str]) -> None:
+    result, backend = await _pull(_listing(REPO), **others)
+    assert not result.success
+    assert "Give only one of repo, package or key" in (result.error or "")
+    assert not backend.sent
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "bad",
+    [{"branch": "a b"}, {"trkorr": "A;B"}, {"username": "a b", "pat": "tok"}, {"pat": "a;b"}],
+)
+async def test_other_invalid_input_is_rejected_before_the_list_is_read(bad: dict[str, str]) -> None:
+    result, backend = await _pull(_listing(REPO), **bad)
+    assert not result.success
+    assert result.repo_name == "package Z_FOO"
+    assert not backend.sent
+
+
+# --- failures of the pull itself ------------------------------------------------------------------------------------
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("key", ["000000000012", None])
+async def test_a_failed_pull_names_the_chosen_repository_and_suggests_package(key: str | None) -> None:
+    status = StatusBarInfo(type="E", message="Transport required: provide P_TRKORR")
+    result, _ = await _pull(_listing(_row("MY_REPO", "Z_FOO", key)), status, trkorr=None)
+    assert not result.success
+    assert result.repo_name == "MY_REPO"
+    assert "'MY_REPO'" in (result.error or "")
+    assert "sap_abapgit_pull(package=..., trkorr=" in (result.error or "")
+
+
+@pytest.mark.anyio
+async def test_a_branch_is_passed_on_and_confirmed() -> None:
+    backend = _backend(StatusBarInfo(type="S", message="Pull successful: branch=refs/heads/feature/x repo=MY_REPO"))
+    screens = [_listing(REPO), "BRANCH~refs/heads/feature/x"]
+    with patch.object(abapgit_tools, "_read_report_screen", AsyncMock(side_effect=screens)):
+        result = await _abapgit_pull_via_api(backend, None, "TRK1", None, None, branch="feature/x", package="Z_FOO")
+    assert result.success, result.error
+    assert result.branch == "refs/heads/feature/x"
+    assert "P_KEY=000000000012; P_BRANCH=feature/x;" in _pulls(backend)[0]
+
+
+# --- the registered tool --------------------------------------------------------------------------------------------
+
+
+@pytest.mark.anyio
+async def test_the_tool_passes_package_on_and_labels_a_session_error() -> None:
+    mcp = abapgit_tools.FastMCP("t")
+    abapgit_tools.register_abapgit_tools(mcp)
+    tool = await mcp.get_tool("sap_abapgit_pull")
+    assert tool is not None
+    assert "package" in tool.parameters["properties"]
+    assert "package" not in tool.parameters.get("required", [])
+    with patch.object(abapgit_tools, "get_backend", AsyncMock(side_effect=ValueError("nope"))):
+        failed = await tool.fn(package="Z_FOO")
+    assert (failed.success, failed.repo_name) == (False, "package Z_FOO")
+    backend = _backend(OK)
+    with (
+        patch.object(abapgit_tools, "get_backend", AsyncMock(return_value=backend)),
+        patch.object(abapgit_tools, "_read_report_screen", AsyncMock(return_value=_listing(REPO))),
+    ):
+        result = await tool.fn(package="Z_FOO")
+    assert result.success, result.error
+    assert result.repo_name == "MY_REPO"

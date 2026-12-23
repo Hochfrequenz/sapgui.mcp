@@ -125,10 +125,10 @@ def test_key_command_with_all_parts() -> None:
 @pytest.mark.parametrize(
     ("repo", "key", "message", "label"),
     [
-        ("R", "12", "Give only one of repo or key", "R"),
-        ("", "12", "Give only one of repo or key", ""),
-        (None, None, "Give exactly one of repo or key", "(none)"),
-        ("https://user:pw@host/x", "12", "Give only one of repo or key", "<redacted>"),
+        ("R", "12", "Give only one of repo, package or key", "R"),
+        ("", "12", "Give only one of repo, package or key", ""),
+        (None, None, "Give exactly one of repo, package or key", "(none)"),
+        ("https://user:pw@host/x", "12", "Give only one of repo, package or key", "<redacted>"),
         ("", None, "Invalid repository", ""),
         (None, "", "Invalid key", "key"),
     ],

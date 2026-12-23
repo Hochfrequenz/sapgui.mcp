@@ -319,27 +319,44 @@ def _validate_key(key: str) -> str | None:
     return f"Invalid key: {key[:40]!r}: must be 1 to 12 digits (the key from sap_abapgit_list_repos)."
 
 
-def _failure_label(repo: str | None, key: str | None) -> str:
+_PACKAGE_PATTERN = re.compile(r"[A-Za-z0-9_/$]{1,30}")
+
+
+def _validate_package(package: str) -> str | None:
+    """Validate an ABAP package name (no blanks, no wildcards, not stripped). Returns an error message or None."""
+    if _PACKAGE_PATTERN.fullmatch(package) is not None:
+        return None
+    return (
+        f"Invalid package: {package[:40]!r}: give the exact ABAP package name (at most 30 characters; letters, "
+        "digits, `_` `/` `$`). Blanks and wildcards are not allowed."
+    )
+
+
+def _failure_label(repo: str | None, key: str | None, package: str | None = None) -> str:
     """The ``repo_name`` of a result when the parameters could not be validated (or before the report answered)."""
     if repo is not None:
         return "<redacted>" if "@" in repo else repo[:80]
+    if key is None and package is not None:
+        return f"package {package}" if _PACKAGE_PATTERN.fullmatch(package) else "package"
     if key is None:
         return "(none)"
     return f"key {key.zfill(12)}" if _KEY_PATTERN.fullmatch(key) else "key"
 
 
-def _validate_selector(repo: str | None, key: str | None) -> str | None:
-    """Exactly one of repo and key must be given and valid; returns an error message otherwise."""
-    given = [value for value in (repo, key) if value is not None]
-    if not given:
-        return "Give exactly one of repo or key (from sap_abapgit_list_repos)."
-    if len(given) > 1:
-        return "Give only one of repo or key, not both (omit the unused one, do not pass an empty string)."
+_NO_SELECTOR = "Give exactly one of repo, package or key (package and key: see sap_abapgit_list_repos)."
+
+
+def _validate_selector(repo: str | None, key: str | None, package: str | None = None) -> str | None:
+    """Exactly one of repo, package and key must be given and valid; returns an error message otherwise."""
+    if sum(value is not None for value in (repo, key, package)) > 1:
+        return "Give only one of repo, package or key, not several (omit the unused ones, do not pass an empty string)."
     if repo is not None:
         return _validate_repo_selector(repo)
-    if key is None:  # unreachable: exactly one selector is given
-        return "Give exactly one of repo or key (from sap_abapgit_list_repos)."
-    return _validate_key(key)
+    if key is not None:
+        return _validate_key(key)
+    if package is not None:
+        return _validate_package(package)
+    return _NO_SELECTOR
 
 
 def _validate_and_prepare_params(  # pylint: disable=too-many-return-statements,too-many-locals
@@ -903,8 +920,24 @@ async def _read_report_screen_desktop(desktop: "DesktopBackend", read_problems: 
     return "\n".join(await desktop.com.run(lambda: _read_list_lines(session, read_problems)))
 
 
+def _is_garbled_row(line: str) -> bool:
+    """True for a repository row whose fields are shifted, e.g. by a ``~`` inside a repository name."""
+    parts = line.strip().split("~")
+    if len(parts) < 4 or _LIST_TOTAL_LINE.match(line.strip()):
+        return False
+    return len(parts) > 8 or (len(parts) > 6 and parts[6].strip().upper() not in ("", "X"))
+
+
 async def _abapgit_list_repos(backend: "DesktopBackend") -> AbapGitListResult:
     """List all registered abapGit repositories via Z_ABAPGIT_PULL_MCP P_ACTION=LIST."""
+    return (await _read_repo_list(backend))[0]
+
+
+async def _read_repo_list(backend: "DesktopBackend") -> tuple[AbapGitListResult, str | None]:
+    """Read the repository list; also say why it cannot be proven to be whole and correct (None if it can).
+
+    A list can be good enough to show and still not good enough to pick a pull target from.
+    """
     logger.info("Listing abapGit repositories")
     # Resolved outside the try: an unsupported session language must reach the caller, not become a failure result.
     t = lang.current("sap_abapgit_list_repos")
@@ -913,12 +946,12 @@ async def _abapgit_list_repos(backend: "DesktopBackend") -> AbapGitListResult:
         tcode_with_params = "/nZ_ABAPGIT_PULL_MCP P_ACTION=LIST;"
         okcode_error = await _enter_tcode_via_okcode(backend, tcode_with_params, "LIST")
         if okcode_error:
-            return AbapGitListResult(success=False, error=okcode_error.error or "Failed to enter transaction")
+            return AbapGitListResult(success=False, error=okcode_error.error or "Failed to enter transaction"), None
 
         # Check if transaction was found
         status = await backend.get_status_bar()
         if _is_transaction_not_found(status, t):
-            return AbapGitListResult(
+            missing = AbapGitListResult(
                 success=False,
                 error=(
                     "Transaction Z_ABAPGIT_PULL_MCP not found. "
@@ -926,6 +959,7 @@ async def _abapgit_list_repos(backend: "DesktopBackend") -> AbapGitListResult:
                     "See https://github.com/Hochfrequenz/Z_ABAPGIT_PULL_MCP_SHORTCUT"
                 ),
             )
+            return missing, None
 
         # Execute report with F8
         await backend.press_key("F8")
@@ -952,25 +986,34 @@ async def _abapgit_list_repos(backend: "DesktopBackend") -> AbapGitListResult:
                 + "; ".join(read_problems[:3])
             )
         if incomplete:
-            return AbapGitListResult(
+            partial = AbapGitListResult(
                 success=False,
                 repos=list(repos),
                 error="; ".join(incomplete) + ". The repositories that were read are returned, the list is incomplete.",
             )
+            return partial, None
         if not repos:
             sbar = await backend.get_status_bar()
             if sbar.type in ("E", "A"):
-                return AbapGitListResult(success=False, error=f"abapGit list failed: {sbar.message}")
+                return AbapGitListResult(success=False, error=f"abapGit list failed: {sbar.message}"), None
         if total is None:
             logger.info("The report writes no TOTAL header: the completeness of the list cannot be verified")
 
-        return AbapGitListResult(
+        doubt: str | None = None
+        if total is None:
+            doubt = "the report writes no TOTAL header, so the completeness of the list cannot be verified"
+        elif skipped:
+            doubt = f"{skipped} registered repositories cannot be listed, one of them may belong to the package"
+        elif any(_is_garbled_row(line) for line in (raw_output or "").splitlines()):
+            doubt = "a row of the list is garbled (a `~` in a repository name shifts its fields)"
+        listed = AbapGitListResult(
             success=True, repos=list(repos), total_count=len(repos) + skipped, matched_count=len(repos)
         )
+        return listed, doubt
 
     except Exception as e:  # pylint: disable=broad-exception-caught
         logger.exception("abapGit list repos failed")
-        return AbapGitListResult(success=False, error=str(e))
+        return AbapGitListResult(success=False, error=str(e)), None
 
 
 _BRANCH_ECHO = re.compile(r"BRANCH~(refs/heads/\S+)")
@@ -1091,6 +1134,128 @@ def _check_key_outcome(result: AbapGitActionResult, params: PullParams) -> AbapG
     return _annotate_key_failure(result)
 
 
+_MAX_CANDIDATES = 10
+
+
+def _describe_candidate(repo: AbapGitRepoInfo) -> str:
+    url = "<redacted>" if "@" in repo.url else repo.url
+    return f"name={repo.name!r}, package={repo.package!r}, key={repo.key or 'unknown'}, url={url}"
+
+
+def _report_view(value: str) -> str:
+    """A name or URL as the report compares it with P_REPO: without case, trailing slash and ``.git``."""
+    return value.casefold().rstrip("/").removesuffix(".git")
+
+
+def _selector_for(chosen: AbapGitRepoInfo, repos: list[AbapGitRepoInfo]) -> tuple[str | None, str | None] | str:
+    """``(repo, key)`` that binds exactly ``chosen`` in the report, or an error message.
+
+    The key is the only unique identifier. A report that lists none matches P_REPO against name OR URL, so a
+    URL or name is only used when no other repository answers to it.
+    """
+    if chosen.key is not None:
+        if sum(repo.key == chosen.key for repo in repos) != 1:
+            return f"The list holds key {chosen.key} more than once, so it cannot be trusted."
+        return None, chosen.key
+    for value in (chosen.url, chosen.name):
+        wanted = _report_view(value)
+        owners = [repo for repo in repos if wanted in (_report_view(repo.name), _report_view(repo.url))]
+        if len(owners) == 1 and _validate_repo_selector(value) is None:
+            return value, None
+    return (
+        f"The list carries no key for {_describe_candidate(chosen)}, and neither its URL nor its name identifies "
+        "it uniquely. Update Z_ABAPGIT_PULL_MCP_SHORTCUT to a version that lists the key."
+    )
+
+
+def _find_by_package(repos: list[AbapGitRepoInfo], package: str) -> AbapGitRepoInfo | str:
+    """The one online repository registered for exactly ``package``, or an error message."""
+    registered = [repo for repo in repos if repo.package.upper() == package.upper()]
+    online = [repo for repo in registered if not repo.is_offline]
+    if len(online) == 1:
+        return online[0]
+    if len(online) > 1:
+        shown = "; ".join(_describe_candidate(repo) for repo in online[:_MAX_CANDIDATES])
+        more = f"; and {len(online) - _MAX_CANDIDATES} more" if len(online) > _MAX_CANDIDATES else ""
+        return (
+            f"{len(online)} repositories are registered for package {package}, pass key (or repo) instead: "
+            f"{shown}{more}."
+        )
+    if registered:
+        return f"The repository of package {package} is offline: there is no remote to pull from."
+    return (
+        f"No online repository is registered for package {package}. The package must be the repository's own "
+        "package (a sub-package does not select it); see sap_abapgit_list_repos."
+    )
+
+
+async def _resolve_package(
+    backend: "DesktopBackend", package: str
+) -> tuple[AbapGitRepoInfo, str | None, str | None] | str:
+    """Pick the pull target for ``package`` from the repository list: ``(chosen, repo, key)`` or an error."""
+    listed, doubt = await _read_repo_list(backend)
+    if not listed.success:
+        return f"The repository list could not be read completely: {listed.error}"
+    if doubt:
+        return f"The repository list cannot be used to choose a pull target: {doubt}."
+    # A result straight from the read only holds AbapGitRepoInfo (summaries are built by the list filters).
+    repos = cast("list[AbapGitRepoInfo]", listed.repos)
+    chosen = _find_by_package(repos, package)
+    if isinstance(chosen, str):
+        return chosen
+    selector = _selector_for(chosen, repos)
+    if isinstance(selector, str):
+        return selector
+    return chosen, *selector
+
+
+async def _pull_by_package(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    backend: "DesktopBackend",
+    package: str,
+    repo: str | None,
+    key: str | None,
+    trkorr: str | None,
+    username: str | None,
+    pat: str | None,
+    branch: str | None,
+) -> AbapGitActionResult:
+    """Resolve ``package`` to one repository through the list, then pull it like a pull by key or by name."""
+    label = _failure_label(repo, key, package)
+
+    def failed(error: str) -> AbapGitActionResult:
+        return AbapGitActionResult.failure_result(action="pull", repo_name=label, error=error)
+
+    error = _validate_selector(repo, key, package)
+    if error:
+        return failed(error)
+    try:
+        # Reject every other bad parameter before SAP is touched: any valid key stands in for the unknown target.
+        checked = _validate_and_prepare_params(None, trkorr, username, pat, branch, "0")
+        if isinstance(checked, AbapGitActionResult):
+            return failed(checked.error or "Invalid parameters")
+        lang.current("sap_abapgit_pull")  # an unsupported session language must reach the caller
+        resolved = await _resolve_package(backend, package)
+    except lang.UnsupportedLanguageError:
+        raise
+    except Exception as e:  # pylint: disable=broad-exception-caught
+        logger.exception("abapGit pull by package", extra={"repo": label})
+        return failed(f"{e}. Nothing was pulled.")
+    if isinstance(resolved, str):
+        return failed(f"{resolved} Nothing was pulled.")
+
+    chosen, repo, key = resolved
+    result = await _abapgit_pull_via_api(backend, repo, trkorr, username, pat, branch, key)
+    note = f"repository {chosen.name!r} (key {chosen.key or 'unknown'}) of package {chosen.package}"
+    result.repo_name = chosen.name
+    if result.success:
+        result.message = f"Chosen {note}. {result.message}"
+    else:
+        hint = (result.error or "").replace("sap_abapgit_pull(key=...", "sap_abapgit_pull(package=...")
+        hint = hint.replace("sap_abapgit_pull(repo=...", "sap_abapgit_pull(package=...")
+        result.error = f"{hint} (Chosen {note}.)"
+    return result
+
+
 async def _abapgit_pull_via_api(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     backend: "DesktopBackend",
     repo: str | None,
@@ -1099,8 +1264,11 @@ async def _abapgit_pull_via_api(  # pylint: disable=too-many-arguments,too-many-
     pat: str | None,
     branch: str | None = None,
     key: str | None = None,
+    package: str | None = None,
 ) -> AbapGitActionResult:
     """Pull changes using the Z_ABAPGIT_PULL_MCP transaction (abapGit ABAP API)."""
+    if package is not None:
+        return await _pull_by_package(backend, package, repo, key, trkorr, username, pat, branch)
     label = _failure_label(repo, key)
     logger.info("Starting abapGit Pull via API", extra={"repo": label})
     try:
@@ -1228,7 +1396,7 @@ def register_abapgit_tools(mcp: FastMCP) -> None:
         description=(
             "Pull changes from a remote git repository using abapGit API. "
             "WARNING: overwrites local ABAP objects. "
-            "Select the repository by repo (name/URL) or by key (from sap_abapgit_list_repos), not both. "
+            "Select exactly one of repo (name/URL), package (exact) or key (from sap_abapgit_list_repos). "
             "If a transport is required the error says so: retry with trkorr=... "
             "If 'status unknown', the pull may have run: check the last pull time before retrying. "
             "Optional branch switches the repository to that branch persistently (kept only if the pull "
@@ -1242,6 +1410,7 @@ def register_abapgit_tools(mcp: FastMCP) -> None:
         pat: str | None = None,
         branch: str | None = None,
         key: str | None = None,
+        package: str | None = None,
         session: str | None = None,
         agent_id: str | None = None,
     ) -> AbapGitActionResult:
@@ -1255,8 +1424,8 @@ def register_abapgit_tools(mcp: FastMCP) -> None:
 
         Args:
             repo: abapGit repository name (hyphens allowed, e.g. MY-PROJECT-ABAP) or its full https URL.
-                  Matched exactly by the report, not a pattern. Exactly one of `repo` and `key`; omit the
-                  unused one, do not pass an empty string.
+                  Matched exactly by the report, not a pattern. Exactly one of `repo`, `package` and `key`;
+                  omit the unused ones, do not pass an empty string.
             trkorr: Transport request (optional, but error if SAP requires it).
                     If pull fails with "Transport required", retry with trkorr.
             username: GitHub username (optional for public repos)
@@ -1270,8 +1439,15 @@ def register_abapgit_tools(mcp: FastMCP) -> None:
             key: abapGit repository key, 1 to 12 digits (zero-padded to 12), as shown by `sap_abapgit_list_repos`
                  (online repositories only). Use it instead of `repo` when name or URL is not unique: abapGit
                  allows two repositories with the same name or URL, the key is the only unique identifier.
-                 Exactly one of `repo` and `key`. Unlike the `key` filter of `sap_abapgit_list_repos`, it is not
-                 stripped: surrounding blanks are rejected. Needs a report version with P_KEY.
+                 Exactly one of `repo`, `package` and `key`. Unlike the `key` filter of `sap_abapgit_list_repos`,
+                 it is not stripped: surrounding blanks are rejected. Needs a report version with P_KEY.
+            package: ABAP package of the repository, exact name (case does not matter): no substring, no
+                     wildcard, and a sub-package does not select the repository of its parent. Exactly one of
+                     `repo`, `package` and `key`. The repository list is read first and the pull only starts if
+                     that list is verifiably complete and exactly one online repository has this package;
+                     several matches are listed in the error. It is then pulled by its key (by unique URL or
+                     name if the report lists no key). `repo_name` and `message` say which repository was chosen.
+                     A registration changed between the list and the pull (a few seconds) is not noticed.
             session: Session ID (e.g., "s1", "s2"). None uses primary session.
             agent_id: Agent identifier for binding check. Optional.
 
@@ -1286,15 +1462,16 @@ def register_abapgit_tools(mcp: FastMCP) -> None:
             sap_abapgit_pull(repo="Z_PUBLIC_REPO", trkorr="XYZK900010")
             sap_abapgit_pull(repo="Z_PUBLIC_REPO", branch="feature/x", trkorr="XYZK900010")
             sap_abapgit_pull(key="000000000012")
+            sap_abapgit_pull(package="Z_MYAPP", trkorr="XYZK900010")
             sap_abapgit_pull(key="000000000012", branch="feature/x", trkorr="XYZK900010")
         """
         try:
             backend = await get_backend(session=session, agent_id=agent_id, tool_name="sap_abapgit_pull")
         except ValueError as e:
             return AbapGitActionResult.failure_result(
-                action="pull", repo_name=_failure_label(repo, key), error=f"Session error: {e}"
+                action="pull", repo_name=_failure_label(repo, key, package), error=f"Session error: {e}"
             )
-        return await _abapgit_pull_via_api(backend, repo, trkorr, username, pat, branch, key)
+        return await _abapgit_pull_via_api(backend, repo, trkorr, username, pat, branch, key, package)
 
     @mcp.tool(
         annotations=ToolAnnotations(
