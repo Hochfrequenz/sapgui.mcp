@@ -44,7 +44,7 @@ tests = [
     "pillow==13.0.0",  # README demo composite renderer (layout-math unit tests import it)
 ]
 linting = [
-    "ruff==0.17.7",
+    "ruff==0.17.8",
 ]
 type_check = [
     "mypy==2.4.1",
