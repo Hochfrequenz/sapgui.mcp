@@ -214,6 +214,15 @@ def _typing_column_missing(rows: list[dict[str, str]], t: LanguagePack) -> bool:
     return bool(parameter_rows) and all(t.se37.typing_column.first_key(row) is None for row in parameter_rows)
 
 
+def _name_column_missing(rows: list[dict[str, str]], column: Text) -> bool:
+    """Whether a tab has rows with content but none of them has the name column, i.e. the column was not found.
+
+    Rows without any content are no entries: they do not count.
+    """
+    filled_rows = [row for row in rows if any(cell.strip() for cell in row.values())]
+    return bool(filled_rows) and all(column.first_key(row) is None for row in filled_rows)
+
+
 async def _fill_fm_name_desktop(backend: DesktopBackend, fm_name: str, t: LanguagePack) -> bool:
     """Fill the function module name field of the SE37 initial screen. Returns whether a field was filled."""
     for label in t.se37.fm_field_label:
@@ -296,6 +305,23 @@ async def _lookup_fm_desktop(  # pylint: disable=too-many-locals
             "a null typing there does not mean that the parameter is untyped."
         )
         logger.warning("SE37 typing column not found for %s", fm_name.upper())
+    tabs_without_names = [
+        tab
+        for tab, rows, column in (
+            ("import", import_rows, t.se37.parameter_name_column),
+            ("export", export_rows, t.se37.parameter_name_column),
+            ("changing", changing_rows, t.se37.parameter_name_column),
+            ("tables", tables_rows, t.se37.parameter_name_column),
+            ("exceptions", exc_rows, t.se37.exception_column),
+        )
+        if _name_column_missing(rows, column)
+    ]
+    if tabs_without_names:
+        warnings.append(
+            f"The name column was not found on these tabs: {', '.join(tabs_without_names)}. "
+            "Their entries are missing from this result."
+        )
+        logger.warning("SE37 name column not found for %s on: %s", fm_name.upper(), ", ".join(tabs_without_names))
 
     return SE37Entry(
         function_module=fm_name.upper(),
@@ -382,7 +408,8 @@ def register_se37_tools(mcp: FastMCP) -> None:
             "typing_text (that text as SAP shows it, only if not recognised), "
             "reference type, "
             "default value, optional flag, and description. "
-            "An entry's warnings say if the typing column was not found; then a null typing does not mean untyped."
+            "An entry's warnings say if the typing column was not found (then a null typing does not mean untyped) "
+            "or if the name column of a tab was not found (then that list is incomplete, not empty)."
         ),
     )
     async def sap_se37_lookup(

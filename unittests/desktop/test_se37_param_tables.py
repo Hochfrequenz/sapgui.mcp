@@ -179,7 +179,11 @@ def test_an_unrecognised_typing_text_is_returned_as_shown_and_only_then() -> Non
     assert (typed.typing, typed.typing_text) == ("LIKE", None)
 
 
-async def _lookup_with_tabs(import_rows: list[dict[str, str]], export_rows: list[dict[str, str]]) -> SE37Entry:
+async def _lookup_with_tabs(
+    import_rows: list[dict[str, str]],
+    export_rows: list[dict[str, str]],
+    exception_rows: list[dict[str, str]] | None = None,
+) -> SE37Entry:
     """Run the lookup of one function module whose tabs show the given rows (header and screen faked)."""
     backend = MagicMock(spec=DesktopBackend)
     backend.fill_field = AsyncMock()
@@ -194,7 +198,9 @@ async def _lookup_with_tabs(import_rows: list[dict[str, str]], export_rows: list
     backend.click_tab = AsyncMock()
     backend.com = MagicMock()
     backend.com.run = AsyncMock(side_effect=[{}, import_rows])  # header of the attributes tab, import tab
-    tabs = AsyncMock(side_effect=[export_rows, [], [], []])  # export, changing, tables, exceptions
+    # an import tab that reads as empty is read a second time, after a click on it
+    reread = [] if import_rows else [import_rows]
+    tabs = AsyncMock(side_effect=[*reread, export_rows, [], [], exception_rows or []])
     with patch("sapguimcp.tools.se37_tools._read_tab_rows", new=tabs), lang.use("DE"):
         entry = await _lookup_fm_desktop(backend, "ZFM", lang.current("test"))
     assert isinstance(entry, SE37Entry)
@@ -233,6 +239,45 @@ async def test_an_untyped_parameter_gives_no_warning() -> None:
     assert (param.typing, param.typing_text, entry.warnings) == (None, None, [])
 
 
+@pytest.mark.anyio
+async def test_a_missing_name_column_is_warned_about_with_its_tabs() -> None:
+    """The signature must not look like that of a function module without parameters (#1239)."""
+    rows = _read_se37_table_control(_session(_Table(list(_IMPORT))), _flatten)
+    unknown = [{("Unknown title" if k == "Parametername" else k): v for k, v in row.items()} for row in rows]
+
+    entry = await _lookup_with_tabs(unknown, unknown)
+
+    assert (entry.import_parameters, entry.export_parameters) == ([], [])
+    (warning,) = entry.warnings
+    assert "name column" in warning
+    assert "import, export" in warning
+
+
+@pytest.mark.anyio
+async def test_a_missing_exception_name_column_is_warned_about() -> None:
+    entry = await _lookup_with_tabs([], [], [{"Unknown title": "NOT_FOUND", "Kurztext": "not found"}])
+
+    assert entry.exceptions == []
+    (warning,) = entry.warnings
+    assert "name column" in warning
+    assert "exceptions" in warning
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "rows",
+    [
+        pytest.param([], id="no rows"),
+        pytest.param([{"Parametername": "", "Typisierung": "", "Optional": ""}] * 3, id="empty rows"),
+        pytest.param([{"Unknown title": "", "Typisierung": " ", "Optional": ""}] * 3, id="empty rows, unknown title"),
+    ],
+)
+async def test_a_function_module_without_parameters_gives_no_warning(rows: list[dict[str, str]]) -> None:
+    entry = await _lookup_with_tabs(rows, rows, rows)
+
+    assert entry.warnings == []
+
+
 def test_both_meanings_of_a_null_typing_are_described() -> None:
     """In the result schema and in the tool description (#1221)."""
     mcp = FastMCP("test")
@@ -243,3 +288,4 @@ def test_both_meanings_of_a_null_typing_are_described() -> None:
         assert "not recognised" in description
     assert "typing_text" in (tool.description or "")
     assert "warnings" in (tool.description or "")
+    assert "name column" in (tool.description or "")
