@@ -27,7 +27,7 @@ from sapguimcp.models import (
 )
 from sapguimcp.models.se37_models import SE37Exception, SE37Parameter, SE37ParameterCategory, SE37TypingMethod
 from sapguimcp.tools.desktop_wait_predicates import named_text_field_present, tab_table_control_loaded
-from sapguimcp.tools.table_helpers import read_tab_table_rows, unselected_tabs_warning
+from sapguimcp.tools.table_helpers import read_tab_table_rows, tabs_not_read_warning
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -272,7 +272,7 @@ async def _lookup_fm_desktop(  # pylint: disable=too-many-locals
 
     # The header data (function group, short text, package, RFC) is on the attributes tab, whose subscreen is only
     # instantiated once the tab is selected
-    unselected_tabs: list[str] = []
+    tabs_not_read: list[str] = []
     await _click_tab(backend, t.se37.attributes_tab)
     # Idle does not prove that the subscreen is there: wait for the short text field of the tab
     if not await backend.wait_for_condition(
@@ -281,7 +281,7 @@ async def _lookup_fm_desktop(  # pylint: disable=too-many-locals
         logger.warning("SE37 attributes tab: the short text field did not appear within 3 s")
     header = await com.run(lambda: _read_se37_header(session, _flatten), retry_server_fault=True)
     if _HEADER_SHORT_TEXT not in header:  # no short text field: the tab is not up
-        unselected_tabs.append("attributes (header data)")  # lang-ok: our own message
+        tabs_not_read.append("attributes (header data)")  # lang-ok: our own message
 
     # Read the parameter and exception tabs, each only after it has been selected and from its own table control
     tab_rows: list[list[dict[str, str]]] = []
@@ -294,7 +294,7 @@ async def _lookup_fm_desktop(  # pylint: disable=too-many-locals
     ):
         selected_rows = await _read_tab_rows(backend, tab)
         if selected_rows is None:
-            unselected_tabs.append(tab_name)
+            tabs_not_read.append(tab_name)
         tab_rows.append(selected_rows or [])
     import_rows, export_rows, changing_rows, tables_rows, exc_rows = tab_rows
 
@@ -306,9 +306,9 @@ async def _lookup_fm_desktop(  # pylint: disable=too-many-locals
             exceptions.append(SE37Exception(name=name, description=t.se37.short_text_column.first_key(row) or ""))
 
     warnings: list[str] = []
-    if unselected_tabs:
-        warnings.append(unselected_tabs_warning(unselected_tabs))
-        logger.warning("SE37 tabs not selected for %s: %s", fm_name.upper(), ", ".join(unselected_tabs))
+    if tabs_not_read:
+        warnings.append(tabs_not_read_warning(tabs_not_read))
+        logger.warning("SE37 tabs not selected for %s: %s", fm_name.upper(), ", ".join(tabs_not_read))
     if any(_typing_column_missing(rows, t) for rows in (import_rows, export_rows, changing_rows, tables_rows)):
         warnings.append(
             "The typing column was not found on at least one parameter tab: "

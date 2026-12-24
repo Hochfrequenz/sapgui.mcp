@@ -244,8 +244,8 @@ def _read_rows(
     return rows
 
 
-def unselected_tabs_warning(tabs: list[str]) -> str:
-    """The warning of a lookup entry for tabs that could not be selected (#1241)."""
+def tabs_not_read_warning(tabs: list[str]) -> str:
+    """The warning of a lookup entry for tabs that could not be selected (#1241) or did not come up (#1245)."""
     return (
         "These tabs could not be selected or did not come up: "  # lang-ok: our own message
         f"{', '.join(tabs)}. What they hold may be missing from this result: an empty list, an empty value or false "

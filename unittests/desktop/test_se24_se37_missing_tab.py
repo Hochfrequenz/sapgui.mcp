@@ -146,7 +146,12 @@ def _page(screen: _Screen) -> Any:
 
 
 async def _lookup_fm(
-    missing: Iterable[str] = (), *, opens_on: str = "import", screen_out: list[_Screen] | None = None, **kwargs: Any
+    missing: Iterable[str] = (),
+    *,
+    opens_on: str = "import",
+    screen_out: list[_Screen] | None = None,
+    header_text: str = "Text",
+    **kwargs: Any,
 ) -> SE37Entry:
     with lang.use("DE"):
         t = lang.current("test")
@@ -164,7 +169,7 @@ async def _lookup_fm(
             screen_out.append(screen)
 
         def header(*_: Any) -> dict[str, str]:
-            return {"TFTIT-STEXT": "Text"} if screen.header_up() else {}
+            return {"TFTIT-STEXT": header_text} if screen.header_up() else {}
 
         with _page(screen), patch("sapguimcp.tools.se37_tools._read_se37_header", side_effect=header):
             entry = await _lookup_fm_desktop(_backend(screen, "Display ZFM"), "ZFM", t)
@@ -280,7 +285,12 @@ def _se24_tabs(t: Any) -> dict[str, tuple[str, Rows]]:
 
 
 async def _lookup_class(
-    missing: Iterable[str] = (), *, opens_on: str = "properties", screen_out: list[_Screen] | None = None, **kwargs: Any
+    missing: Iterable[str] = (),
+    *,
+    opens_on: str = "properties",
+    screen_out: list[_Screen] | None = None,
+    header_text: str = "Text",
+    **kwargs: Any,
 ) -> SE24Entry:
     with lang.use("DE"):
         t = lang.current("test")
@@ -294,7 +304,7 @@ async def _lookup_class(
             screen_out.append(screen)
 
         def header(*_: Any) -> dict[str, str]:
-            return {"description": "Text"} if screen.header_up() else {}
+            return {"description": header_text} if screen.header_up() else {}
 
         with _page(screen), patch("sapguimcp.tools.se24_tools._read_se24_header", side_effect=header):
             entry = await _lookup_class_desktop(_backend(screen, "Display ZCL"), "ZCL", t)
@@ -418,6 +428,31 @@ async def test_se24_empty_tabs_give_no_warning() -> None:
 
     assert _se24_names(entry) == {name: [] for name in _SE24_NAMES}
     assert entry.warnings == []
+
+
+# An empty tab as SAP shows it: a table control filled with blank rows
+_BLANK_ROWS: Rows = [{"Parametername": "", "Methode": "", "Kurztext": ""}] * 3
+
+
+@pytest.mark.anyio
+async def test_tabs_with_blank_rows_give_no_warning_no_wait_and_no_entries() -> None:
+    screens: list[_Screen] = []
+    fm = await _lookup_fm(opens_on="attributes", rows=dict.fromkeys(_SE37_ROWS, _BLANK_ROWS), screen_out=screens)
+    cls = await _lookup_class(rows=dict.fromkeys(_SE24_NAMES, _BLANK_ROWS), screen_out=screens)
+
+    assert _se37_names(fm) == {name: [] for name in _SE37_ROWS}
+    assert _se24_names(cls) == {name: [] for name in _SE24_NAMES}
+    assert (fm.warnings, cls.warnings) == ([], [])
+    assert [screen.waits for screen in screens] == [2, 2]  # after F7 and for the header only
+
+
+@pytest.mark.anyio
+async def test_a_header_field_that_is_there_but_empty_gives_no_warning() -> None:
+    fm = await _lookup_fm(opens_on="attributes", header_text="")
+    cls = await _lookup_class(header_text="")
+
+    assert (fm.description, fm.warnings) == ("", [])
+    assert (cls.description, cls.warnings) == ("", [])
 
 
 @pytest.mark.anyio

@@ -33,7 +33,7 @@ from sapguimcp.tools.desktop_wait_predicates import (
     screen_changed,
     tab_table_control_loaded,
 )
-from sapguimcp.tools.table_helpers import read_tab_table_rows, unselected_tabs_warning
+from sapguimcp.tools.table_helpers import read_tab_table_rows, tabs_not_read_warning
 
 if TYPE_CHECKING:
     from sapguimcp.backend.desktop import DesktopBackend
@@ -299,20 +299,20 @@ async def _lookup_class_desktop(  # pylint: disable=too-many-locals,too-many-sta
     methods_raw = await com.run(
         lambda: read_tab_table_rows(session, _flatten, tuple(t.se24.methods_tab)), retry_server_fault=True
     )
-    unselected_tabs: list[str] = []
+    tabs_not_read: list[str] = []
     if not methods_raw:
         methods_raw = await _read_tab_rows(backend, t.se24.methods_tab)
 
     tab_rows: list[list[dict[str, str]]] = []
     if methods_raw is None:
-        unselected_tabs.append("methods")
+        tabs_not_read.append("methods")
     for tab_name, tab in (
         ("attributes (attribute list)", t.se24.attributes_tab),  # lang-ok: our own message
         ("interfaces", t.se24.interfaces_tab),
     ):
         selected_rows = await _read_tab_rows(backend, tab)
         if selected_rows is None:
-            unselected_tabs.append(tab_name)
+            tabs_not_read.append(tab_name)
         tab_rows.append(selected_rows or [])
     attrs_raw, intfs_raw = tab_rows
 
@@ -326,7 +326,7 @@ async def _lookup_class_desktop(  # pylint: disable=too-many-locals,too-many-sta
         logger.warning("SE24 properties tab: the description field did not appear within 3 s")
     header = await com.run(lambda: _read_se24_header(session, _flatten, t), retry_server_fault=True)
     if "description" not in header:  # lang-ok: key; no description field, the tab is not up
-        unselected_tabs.append("properties (header data)")  # lang-ok: our own message
+        tabs_not_read.append("properties (header data)")  # lang-ok: our own message
 
     # Class or interface: by which description field the properties tab shows (language independent)
     header_type = header.get("object_type")
@@ -337,9 +337,9 @@ async def _lookup_class_desktop(  # pylint: disable=too-many-locals,too-many-sta
     object_type: SE24ObjectType = "interface" if is_interface else "class"  # lang-ok: value
 
     warnings: list[str] = []
-    if unselected_tabs:
-        warnings.append(unselected_tabs_warning(unselected_tabs))
-        logger.warning("SE24 tabs not selected for %s: %s", class_name.upper(), ", ".join(unselected_tabs))
+    if tabs_not_read:
+        warnings.append(tabs_not_read_warning(tabs_not_read))
+        logger.warning("SE24 tabs not selected for %s: %s", class_name.upper(), ", ".join(tabs_not_read))
 
     return SE24Entry(
         class_name=class_name.upper(),
