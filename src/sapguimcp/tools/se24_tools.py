@@ -318,14 +318,14 @@ async def _lookup_class_desktop(  # pylint: disable=too-many-locals,too-many-sta
 
     # The header data (description, package, superclass, final, abstract) is on the properties tab. It is read last:
     # that tab has a table control of its own (type groups) that must not be taken for the methods of the class.
-    properties_selected = await _click_tab(backend, t.se24.properties_tab) is not None
+    await _click_tab(backend, t.se24.properties_tab)
     # SAP instantiates the subscreen lazily and idle does not prove that it is there: wait for its description field
     if not await backend.wait_for_condition(
         named_text_field_present(_HEADER_DESCRIPTION_FIELDS), timeout_ms=3000, poll_ms=250
     ):
         logger.warning("SE24 properties tab: the description field did not appear within 3 s")
     header = await com.run(lambda: _read_se24_header(session, _flatten, t), retry_server_fault=True)
-    if not properties_selected or "description" not in header:  # lang-ok: key; no field, tab not up
+    if "description" not in header:  # lang-ok: key; no description field, the tab is not up
         unselected_tabs.append("properties (header data)")  # lang-ok: our own message
 
     # Class or interface: by which description field the properties tab shows (language independent)

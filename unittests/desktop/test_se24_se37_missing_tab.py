@@ -431,6 +431,14 @@ async def test_tabs_that_come_up_at_once_need_no_wait_but_for_the_header() -> No
     assert screens[1].clicks == ["methods", "attributes", "interfaces", "properties"]
 
 
+@pytest.mark.anyio
+async def test_se37_header_tab_in_front_is_read_without_its_label() -> None:
+    """Its header fields are there: a warning would be wrong. In SE24 the header tab is read last, so never in front."""
+    entry = await _lookup_fm(["attributes"], opens_on="attributes")
+
+    assert (entry.description, entry.warnings) == ("Text", [])
+
+
 # --- SAP opens the class on another tab than the methods tab (#1246) -----------------------------------------------
 
 

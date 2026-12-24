@@ -273,14 +273,14 @@ async def _lookup_fm_desktop(  # pylint: disable=too-many-locals
     # The header data (function group, short text, package, RFC) is on the attributes tab, whose subscreen is only
     # instantiated once the tab is selected
     unselected_tabs: list[str] = []
-    header_tab_selected = await _click_tab(backend, t.se37.attributes_tab) is not None
+    await _click_tab(backend, t.se37.attributes_tab)
     # Idle does not prove that the subscreen is there: wait for the short text field of the tab
     if not await backend.wait_for_condition(
         named_text_field_present((_HEADER_SHORT_TEXT,)), timeout_ms=3000, poll_ms=250
     ):
         logger.warning("SE37 attributes tab: the short text field did not appear within 3 s")
     header = await com.run(lambda: _read_se37_header(session, _flatten), retry_server_fault=True)
-    if not header_tab_selected or _HEADER_SHORT_TEXT not in header:  # no short text field: the tab did not come up
+    if _HEADER_SHORT_TEXT not in header:  # no short text field: the tab is not up
         unselected_tabs.append("attributes (header data)")  # lang-ok: our own message
 
     # Read the parameter and exception tabs, each only after it has been selected and from its own table control
