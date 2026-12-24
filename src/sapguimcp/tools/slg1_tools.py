@@ -25,6 +25,7 @@ from sapguimcp.models.slg1_models import (
     SLG1LogEntry,
     SLG1LogListResult,
 )
+from sapguimcp.tools.table_helpers import columns_missing, columns_not_found_warning
 from sapguimcp.user_date_format import resolve_user_date_format
 from sapguimcp.utils import format_sap_date_as
 
@@ -47,6 +48,13 @@ _TREE_COLUMN_EXTERNAL_ID = "101"
 _TREE_COLUMN_OBJECT = "102"
 _TREE_COLUMN_SUBOBJECT = "103"
 _TREE_COLUMN_LOG_NUMBER = "107"
+_TREE_COLUMNS = {  # the field of a log entry each item column fills
+    "log_number": _TREE_COLUMN_LOG_NUMBER,
+    "object": _TREE_COLUMN_OBJECT,
+    "subobject": _TREE_COLUMN_SUBOBJECT,
+    "external_id": _TREE_COLUMN_EXTERNAL_ID,
+    "message_count": _TREE_COLUMN_MESSAGES,
+}
 # A log node's text: a date, a time (with AM/PM in some date formats) and the user, if there is one. The 'More ...' node
 # the tree ends in when the selection holds more logs than it loaded does not look like this.
 _TREE_NODE_TEXT = re.compile(
@@ -77,14 +85,17 @@ def _tree_item(tree: Any, columns: set[str], key: str, column: str) -> str:
     return str(tree.get_item_text(key, column)).strip() if column in columns else ""
 
 
-def _read_log_tree(session: Any, max_logs: int) -> tuple[list[SLG1LogEntry], bool]:
+def _read_log_tree(
+    session: Any, max_logs: int, missing_columns: list[str] | None = None
+) -> tuple[list[SLG1LogEntry], bool]:
     """Read the logs of the log tree on screen (COM thread): the newest ``max_logs``, newest first, and if more exist.
 
     The desktop lists the logs in a flat tree next to a grid that holds the messages of the selected log: one node per
     log whose text is ``<date> <time> <user>``, with the other columns as items. The tree shows the descriptions of
     the object and the subobject, not their technical names. If the tree ends in a
     'More ...' node, SAP loaded only the first logs of the selection: these are the newest of those, so the result is
-    reported as truncated. ``([], False)`` if there is no tree.
+    reported as truncated. ``([], False)`` if there is no tree. ``missing_columns`` is filled with the fields of the
+    entries whose column the tree does not have.
     """
     from sapsucker.components.tree import GuiTree  # pylint: disable=import-outside-toplevel
 
@@ -122,8 +133,18 @@ def _read_log_tree(session: Any, max_logs: int) -> tuple[list[SLG1LogEntry], boo
                     message_count=_safe_int(_tree_item(tree, columns, key, _TREE_COLUMN_MESSAGES)),
                 )
             )
+        if missing_columns is not None and logs:
+            missing_columns[:] = [name for name, column in _TREE_COLUMNS.items() if column not in columns]
         return logs, more_on_server or len(keys) > max_logs
     return [], False
+
+
+def _column_warnings(missing: list[str]) -> list[str]:
+    """The ``warnings`` of a result whose log list lacks the columns of the fields ``missing``."""
+    if not missing:
+        return []
+    logger.warning("SLG1 columns not found: %s", ", ".join(missing))
+    return [columns_not_found_warning(missing)]
 
 
 async def _slg1_lookup_desktop(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-branches,too-many-locals,too-many-return-statements
@@ -210,8 +231,9 @@ async def _slg1_lookup_desktop(  # pylint: disable=too-many-arguments,too-many-p
     # The logs are listed in a tree (next to a grid that holds the messages of the selected log), so read that first
     desktop = backend
     session = desktop.require_session()
+    missing_columns: list[str] = []
     tree_logs, tree_truncated = await desktop.com.run(
-        lambda: _read_log_tree(session, _MAX_LOGS), retry_server_fault=True
+        lambda: _read_log_tree(session, _MAX_LOGS, missing_columns), retry_server_fault=True
     )
     if tree_logs:
         return SLG1LogListResult(
@@ -219,6 +241,7 @@ async def _slg1_lookup_desktop(  # pylint: disable=too-many-arguments,too-many-p
             log_count=len(tree_logs),
             logs_truncated=tree_truncated,
             filters_applied=filters,
+            warnings=_column_warnings(missing_columns),
             retrieved_at=now,
         )
 
@@ -259,6 +282,20 @@ async def _slg1_lookup_desktop(  # pylint: disable=too-many-arguments,too-many-p
         log_count=len(logs),
         logs_truncated=len(logs) >= 50,
         filters_applied=filters,
+        warnings=_column_warnings(
+            columns_missing(
+                [dict.fromkeys(table_data.headers, "")],
+                {
+                    "object": t.slg1.log_object,
+                    "subobject": t.slg1.log_subobject,
+                    "external_id": t.slg1.external_id,
+                    "date": t.slg1.col_date,
+                    "time": t.slg1.col_time,
+                    "user": t.common.user,
+                    "message_count": t.slg1.col_messages,
+                },
+            )
+        ),
         retrieved_at=now,
     )
 
@@ -317,7 +354,9 @@ def register_slg1_tools(mcp: FastMCP) -> None:
             "(e.g., /SDF/CALM for Cloud ALM, /SDF/AIMAX for AI). "
             "Use '*' as object to search all logs. "
             "Requires at minimum the 'object' parameter. "
-            "Returns up to 50 logs."
+            "Returns up to 50 logs. "
+            "warnings says if a column was not found (then its values are missing: an empty value or 0 there says "
+            "nothing about the log)."
         ),
     )
     async def sap_slg1_lookup(  # pylint: disable=too-many-arguments,too-many-positional-arguments

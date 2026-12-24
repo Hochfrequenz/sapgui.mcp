@@ -33,7 +33,14 @@ from sapguimcp.tools.desktop_wait_predicates import (
     screen_changed,
     tab_table_control_loaded,
 )
-from sapguimcp.tools.table_helpers import read_tab_table_rows, tabs_not_read_warning
+from sapguimcp.tools.table_helpers import (
+    columns_missing,
+    columns_not_found_warning,
+    name_column_missing,
+    name_column_warning,
+    read_tab_table_rows,
+    tabs_not_read_warning,
+)
 
 if TYPE_CHECKING:
     from sapguimcp.backend.desktop import DesktopBackend
@@ -115,6 +122,35 @@ def _parse_attributes(rows: list[dict[str, str]], t: LanguagePack) -> list[SE24A
             )
         )
     return attributes
+
+
+def _missing_columns(
+    method_rows: list[dict[str, str]],
+    attribute_rows: list[dict[str, str]],
+    object_type: SE24ObjectType,
+    t: LanguagePack,
+) -> list[str]:
+    """The fields of the listed methods and attributes whose column was not found.
+
+    Only rows with a name count: without the name column the entries are missing altogether, which has its own warning.
+    """
+    methods = [row for row in method_rows if t.se24.method_column.first_key(row)]
+    attributes = [row for row in attribute_rows if t.se24.attribute_column.first_key(row)]
+    method_columns = {
+        "methods.visibility": t.se24.visibility_column,
+        "methods.is_static": t.se24.kind_column,
+        "methods.description": t.se24.description_column,
+    }
+    attribute_columns = {
+        "attributes.visibility": t.se24.visibility_column,
+        "attributes.is_static and is_constant": t.se24.kind_column,
+        "attributes.type_ref": t.se24.type_ref_column,
+        "attributes.default_value": t.se24.initial_value_column,
+        "attributes.description": t.se24.description_column,
+    }
+    if object_type == "interface":  # lang-ok: value; an interface has no visibility column, all of it is public
+        del method_columns["methods.visibility"], attribute_columns["attributes.visibility"]
+    return columns_missing(methods, method_columns) + columns_missing(attributes, attribute_columns)
 
 
 # Upper bound for waiting on a state change after F7 / Enter. A lookup whose title and status text stay unchanged (e.g.
@@ -339,7 +375,22 @@ async def _lookup_class_desktop(  # pylint: disable=too-many-locals,too-many-sta
     warnings: list[str] = []
     if tabs_not_read:
         warnings.append(tabs_not_read_warning(tabs_not_read))
-        logger.warning("SE24 tabs not selected for %s: %s", class_name.upper(), ", ".join(tabs_not_read))
+        logger.warning("SE24 tabs not read for %s: %s", class_name.upper(), ", ".join(tabs_not_read))
+    tabs_without_names = [
+        tab
+        for tab, rows, column in (
+            ("methods", methods_raw or [], t.se24.method_column),
+            ("attributes", attrs_raw, t.se24.attribute_column),
+            ("interfaces", intfs_raw, t.se24.interface_label),
+        )
+        if name_column_missing(rows, column)
+    ]
+    if tabs_without_names:
+        warnings.append(name_column_warning(tabs_without_names))
+        logger.warning("SE24 name column not found for %s on: %s", class_name.upper(), ", ".join(tabs_without_names))
+    if missing := _missing_columns(methods_raw or [], attrs_raw, object_type, t):
+        warnings.append(columns_not_found_warning(missing))
+        logger.warning("SE24 columns not found for %s: %s", class_name.upper(), ", ".join(missing))
 
     return SE24Entry(
         class_name=class_name.upper(),
@@ -442,7 +493,11 @@ def register_se24_tools(mcp: FastMCP) -> None:
             "attributes, and implemented interfaces. Supports single class or list of classes. "
             "Each method includes: name, visibility, parameters, exceptions, and description. "
             "An entry's warnings say if a tab could not be selected or did not come up "
-            "(then what it holds may be missing: an empty list or value, or false, there says nothing about the class)."
+            "(then what it holds may be missing: an empty list or value, or false, "
+            "there says nothing about the class), "
+            "if the name column of a tab was not found (then entries are missing) "
+            "or if another column was not found (then its values are missing: an empty value, false or public there "
+            "says nothing about the class)."
         ),
     )
     async def sap_se24_lookup(
