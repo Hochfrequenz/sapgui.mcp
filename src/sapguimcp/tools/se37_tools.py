@@ -409,7 +409,8 @@ def register_se37_tools(mcp: FastMCP) -> None:
             "reference type, "
             "default value, optional flag, and description. "
             "An entry's warnings say if the typing column was not found (then a null typing does not mean untyped) "
-            "or if the name column of a tab was not found (then that list is incomplete, not empty)."
+            "or if the name column of a tab was not found (then entries are missing, "
+            "and an empty list does not mean there are none)."
         ),
     )
     async def sap_se37_lookup(

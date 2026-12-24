@@ -183,6 +183,8 @@ async def _lookup_with_tabs(
     import_rows: list[dict[str, str]],
     export_rows: list[dict[str, str]],
     exception_rows: list[dict[str, str]] | None = None,
+    changing_rows: list[dict[str, str]] | None = None,
+    tables_rows: list[dict[str, str]] | None = None,
 ) -> SE37Entry:
     """Run the lookup of one function module whose tabs show the given rows (header and screen faked)."""
     backend = MagicMock(spec=DesktopBackend)
@@ -200,7 +202,7 @@ async def _lookup_with_tabs(
     backend.com.run = AsyncMock(side_effect=[{}, import_rows])  # header of the attributes tab, import tab
     # an import tab that reads as empty is read a second time, after a click on it
     reread = [] if import_rows else [import_rows]
-    tabs = AsyncMock(side_effect=[*reread, export_rows, [], [], exception_rows or []])
+    tabs = AsyncMock(side_effect=[*reread, export_rows, changing_rows or [], tables_rows or [], exception_rows or []])
     with patch("sapguimcp.tools.se37_tools._read_tab_rows", new=tabs), lang.use("DE"):
         entry = await _lookup_fm_desktop(backend, "ZFM", lang.current("test"))
     assert isinstance(entry, SE37Entry)
@@ -264,6 +266,35 @@ async def test_a_missing_exception_name_column_is_warned_about() -> None:
 
 
 @pytest.mark.anyio
+async def test_exceptions_under_their_own_column_title_give_no_warning() -> None:
+    entry = await _lookup_with_tabs([], [], [{"Ausnahme": "NOT_FOUND", "Kurztext": "not found"}])
+
+    assert [e.name for e in entry.exceptions] == ["NOT_FOUND"]
+    assert entry.warnings == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("tab", "argument"),
+    [
+        ("import", "import_rows"),
+        ("export", "export_rows"),
+        ("changing", "changing_rows"),
+        ("tables", "tables_rows"),
+        ("exceptions", "exception_rows"),
+    ],
+)
+async def test_every_tab_is_checked_for_its_name_column(tab: str, argument: str) -> None:
+    rows: dict[str, list[dict[str, str]]] = {"import_rows": [], "export_rows": []}
+    rows[argument] = [{"Unknown title": "NAME"}]
+
+    entry = await _lookup_with_tabs(**rows)
+
+    (warning,) = entry.warnings
+    assert f"these tabs: {tab}." in warning
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize(
     "rows",
     [
@@ -289,3 +320,4 @@ def test_both_meanings_of_a_null_typing_are_described() -> None:
     assert "typing_text" in (tool.description or "")
     assert "warnings" in (tool.description or "")
     assert "name column" in (tool.description or "")
+    assert "an empty list does not mean there are none" in (tool.description or "")
