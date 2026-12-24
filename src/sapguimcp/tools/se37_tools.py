@@ -27,7 +27,7 @@ from sapguimcp.models import (
 )
 from sapguimcp.models.se37_models import SE37Exception, SE37Parameter, SE37ParameterCategory, SE37TypingMethod
 from sapguimcp.tools.desktop_wait_predicates import named_text_field_present, tab_table_control_loaded
-from sapguimcp.tools.table_helpers import read_table_control_all_rows, unselected_tabs_warning
+from sapguimcp.tools.table_helpers import read_tab_table_rows, unselected_tabs_warning
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -112,16 +112,13 @@ def _read_se37_header(session: Any, flatten_fn: Any) -> dict[str, str | bool]:
     return values
 
 
-async def _read_tab_rows(
-    backend: DesktopBackend, tab: Text, previous_rows: list[dict[str, str]]
-) -> list[dict[str, str]] | None:
-    """Select a tab and read its table control. None if the tab could not be selected: the table control on the
-    screen is then that of another tab (#1241).
+async def _read_tab_rows(backend: DesktopBackend, tab: Text) -> list[dict[str, str]] | None:
+    """Select a tab and read its table control. None if the tab could not be selected (#1241) or did not come up
+    (#1245): a table control on the screen is then that of another tab.
 
-    SAP instantiates a tab page's subscreen lazily, so right after the click the table control may not exist yet
-    (reads as empty) or the previous tab's rows may still be returned. Only in those cases, i.e. empty rows or
-    rows identical to ``previous_rows``, wait until the clicked tab's own table control is in the tree and read
-    again. A genuinely empty tab therefore costs one extra tree dump, a populated one nothing.
+    SAP instantiates a tab page's subscreen lazily, so right after the click the table control may not exist yet.
+    Only if the tab shows no rows, wait until its table control is in the tree and read again. A genuinely empty
+    tab therefore costs one extra tree dump, a populated one nothing.
     """
     from sapguimcp.backend.desktop._element_finder import _flatten  # pylint: disable=import-outside-toplevel
 
@@ -130,10 +127,11 @@ async def _read_tab_rows(
     label = await _click_tab(backend, tab)
     if label is None:
         return None
-    rows = await com.run(lambda: _read_se37_table_control(session, _flatten), retry_server_fault=True)
-    if not rows or rows == previous_rows:
-        await backend.wait_for_condition(tab_table_control_loaded(label), timeout_ms=3000, poll_ms=250)
-        rows = await com.run(lambda: _read_se37_table_control(session, _flatten), retry_server_fault=True)
+    rows = await com.run(lambda: _read_se37_table_control(session, _flatten, label), retry_server_fault=True)
+    if not rows:
+        if not await backend.wait_for_condition(tab_table_control_loaded(label), timeout_ms=3000, poll_ms=250):
+            logger.warning("SE37 tab %s: its table control did not appear within 3 s", label)
+        rows = await com.run(lambda: _read_se37_table_control(session, _flatten, label), retry_server_fault=True)
     return rows
 
 
@@ -162,13 +160,14 @@ def _se37_display_reached(fm_name: str, before_title: str, before_status: str) -
     return _predicate
 
 
-def _read_se37_table_control(session: Any, _flatten_fn: Any) -> list[dict[str, str]]:
-    """Find and read the first GuiTableControl (type 80) on screen, scrolling through all of its rows.
+def _read_se37_table_control(session: Any, _flatten_fn: Any, tab_label: str) -> list[dict[str, str]] | None:
+    """Read the GuiTableControl (type 80) of the tab ``tab_label``, scrolling through all of its rows. None if that
+    tab shows no table control.
 
     The optional and pass-by-value columns are checkboxes without text: they are read as ``"X"`` when set (#1148).
     The table control is re-found after each scrollbar change to avoid COM ``RPC_E_SERVERFAULT`` errors (#387).
     """
-    return read_table_control_all_rows(session, _flatten_fn, read_checkboxes=True)
+    return read_tab_table_rows(session, _flatten_fn, (tab_label,), read_checkboxes=True)
 
 
 def _typing_method(cell_text: str) -> SE37TypingMethod | None:
@@ -275,20 +274,16 @@ async def _lookup_fm_desktop(  # pylint: disable=too-many-locals
     # instantiated once the tab is selected
     unselected_tabs: list[str] = []
     header_tab_selected = await _click_tab(backend, t.se37.attributes_tab) is not None
-    if not header_tab_selected:
-        unselected_tabs.append("attributes (header data)")  # lang-ok: our own message
     # Idle does not prove that the subscreen is there: wait for the short text field of the tab
     if not await backend.wait_for_condition(
         named_text_field_present((_HEADER_SHORT_TEXT,)), timeout_ms=3000, poll_ms=250
     ):
         logger.warning("SE37 attributes tab: the short text field did not appear within 3 s")
     header = await com.run(lambda: _read_se37_header(session, _flatten), retry_server_fault=True)
+    if not header_tab_selected or _HEADER_SHORT_TEXT not in header:  # no short text field: the tab did not come up
+        unselected_tabs.append("attributes (header data)")  # lang-ok: our own message
 
-    # Read the parameter and exception tabs, each only after it has been selected. The attributes tab has no table
-    # control; without it in front, the screen can be on any tab, whose rows stay until the next one is there (#1241).
-    shown_rows: list[dict[str, str]] = []
-    if not header_tab_selected:
-        shown_rows = await com.run(lambda: _read_se37_table_control(session, _flatten), retry_server_fault=True)
+    # Read the parameter and exception tabs, each only after it has been selected and from its own table control
     tab_rows: list[list[dict[str, str]]] = []
     for tab_name, tab in (
         ("import", t.se37.import_tab),
@@ -297,11 +292,9 @@ async def _lookup_fm_desktop(  # pylint: disable=too-many-locals
         ("tables", t.se37.tables_tab),
         ("exceptions", t.se37.exceptions_tab),
     ):
-        selected_rows = await _read_tab_rows(backend, tab, shown_rows)
+        selected_rows = await _read_tab_rows(backend, tab)
         if selected_rows is None:
             unselected_tabs.append(tab_name)
-        else:
-            shown_rows = selected_rows
         tab_rows.append(selected_rows or [])
     import_rows, export_rows, changing_rows, tables_rows, exc_rows = tab_rows
 
@@ -426,7 +419,8 @@ def register_se37_tools(mcp: FastMCP) -> None:
             "reference type, "
             "default value, optional flag, and description. "
             "An entry's warnings say if the typing column was not found (then a null typing does not mean untyped), "
-            "if a tab could not be selected (then what it holds may be missing: an empty list or value, or false, "
+            "if a tab could not be selected or did not come up "
+            "(then what it holds may be missing: an empty list or value, or false, "
             "there says nothing about the function module) "
             "or if the name column of a tab was not found (then entries are missing, "
             "and an empty list does not mean there are none)."

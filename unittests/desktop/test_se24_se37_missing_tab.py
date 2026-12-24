@@ -1,7 +1,9 @@
-"""SE37 and SE24 lookup: a tab that cannot be selected gives a warning and no rows (#1241).
+"""SE37 and SE24 lookup: a tab that cannot be selected, or does not come up, gives a warning and no rows (#1241,
+#1245, #1246).
 
-The screen is faked: it shows the rows of the selected tab, and a tab without a matching label cannot be selected,
-so the rows of the tab before stay on the screen.
+The screen is faked as SAP's element tree: a tab strip in which only the tab that is up has its table control, below
+its own tab page. A tab without a matching label cannot be selected, and a selection can have no effect or take
+longer than the wait, so the table control of the tab before stays on the screen.
 """
 
 from __future__ import annotations
@@ -23,7 +25,7 @@ from sapguimcp.tools.se24_tools import _lookup_class_desktop, register_se24_tool
 from sapguimcp.tools.se37_tools import _lookup_fm_desktop, register_se37_tools
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable
 
 Rows = list[dict[str, str]]
 
@@ -42,28 +44,81 @@ _SE37_ROWS: dict[str, Rows] = {
 
 
 class _Screen:
-    """The tab strip of a display screen: ``shown`` are the rows of the table control on it.
+    """The tab strip of a display screen; ``shown`` is the tab that is up, ``selected`` the one clicked last.
 
-    With ``lazy`` a selected tab shows its rows only after the wait for its table control, as SAP does at times.
+    ``lazy``: a selected tab comes up only during the wait after the click, as SAP does at times. ``stuck`` tabs never
+    come up (the tab before stays), ``blank`` tabs replace the tab before but never get their table control.
     """
 
-    def __init__(self, tabs: dict[str, tuple[str, Rows]], first: str, *, lazy: bool = False) -> None:
-        self.labels = {label: name for name, (label, _) in tabs.items()}
-        self.rows = {name: rows for name, (_, rows) in tabs.items()}
-        self.shown: Rows = self.rows.get(first, [])
-        self.selected: str = first
+    def __init__(
+        self,
+        tabs: dict[str, tuple[str, Rows]],
+        first: str,
+        *,
+        lazy: bool = False,
+        stuck: Iterable[str] = (),
+        blank: Iterable[str] = (),
+    ) -> None:
+        self.tabs = tabs
+        self.shown = self.selected = first
         self.lazy = lazy
+        self.stuck = set(stuck)
+        self.blank = set(blank)
+        self.clicks: list[str] = []
+        self.waits = 0
 
     async def click_tab(self, label: str) -> None:
-        if label not in self.labels:
+        names = {tab_label: name for name, (tab_label, _) in self.tabs.items()}
+        if label not in names:
             raise ValueError(f"Tab not found: {label}")
-        self.selected = self.labels[label]
-        if not self.lazy:
-            self.shown = self.rows[self.selected]
+        self.selected = names[label]
+        self.clicks.append(self.selected)
+        if not self.lazy and self.selected not in self.stuck:
+            self.shown = self.selected
 
-    async def wait_for_condition(self, *_: Any, **__: Any) -> bool:
-        self.shown = self.rows.get(self.selected, self.shown)
-        return True
+    def tree(self) -> list[Any]:
+        pages = []
+        for name, (label, _) in self.tabs.items():
+            page_id = f"wnd[0]/usr/tabsSTRIP/tabp{name}"
+            children = []
+            if name == self.shown and name not in self.blank:
+                if name in ("attributes", "properties") and self.header_field:
+                    children.append(_element(31, f"{page_id}/ssub/txt", name=self.header_field))
+                if name != self.header_tab:
+                    children.append(_element(80, f"{page_id}/ssub/tbl"))
+            pages.append(_element(91, page_id, text=label, children=children))
+        return pages
+
+    header_tab = ""
+    header_field = ""
+
+    def header_up(self) -> bool:
+        return self.shown == self.header_tab and self.header_tab not in self.blank
+
+    def rows_of(self, element_id: str) -> Rows:
+        return self.tabs[element_id.split("/tabp")[1].split("/", maxsplit=1)[0]][1]
+
+    def session(self) -> Any:
+        def find_by_id(element_id: str, **_: Any) -> Any:
+            if element_id == "wnd[0]":
+                return SimpleNamespace(dump_tree=self.tree, text="Display")
+            if "/tabp" not in element_id:  # no popup, no status bar
+                return None
+            count = len(self.rows_of(element_id))
+            columns = SimpleNamespace(Count=0)
+            return SimpleNamespace(com=SimpleNamespace(RowCount=count, VisibleRowCount=count, Columns=columns))
+
+        return SimpleNamespace(find_by_id=find_by_id)
+
+    async def wait_for_condition(self, condition: Callable[[Any], bool], **_: Any) -> bool:
+        self.waits += 1
+        if self.selected not in self.stuck:
+            self.shown = self.selected
+        return bool(condition(self.session()))
+
+
+def _element(type_no: int, element_id: str, *, text: str = "", name: str = "", children: Any = ()) -> Any:
+    return SimpleNamespace(type_as_number=type_no, id=element_id, text=text, name=name, children=list(children))
 
 
 def _backend(screen: _Screen, title: str) -> Any:
@@ -76,29 +131,42 @@ def _backend(screen: _Screen, title: str) -> Any:
     backend.get_screen_info = AsyncMock(side_effect=lambda: ScreenInfo(title=next(titles, title), url="sap://s"))
     backend.get_status_bar = AsyncMock(return_value=StatusBarInfo(type="S", message=""))
     backend.check_popup = AsyncMock(return_value=None)
-    backend.require_session = MagicMock(return_value=MagicMock())
+    backend.require_session = MagicMock(return_value=screen.session())
     backend.click_tab = AsyncMock(side_effect=screen.click_tab)
     backend.com = MagicMock()
     backend.com.run = AsyncMock(side_effect=lambda job, **_: job())
     return backend
 
 
-async def _lookup_fm(missing: Iterable[str] = (), *, lazy: bool = False, opens_on: str = "import") -> SE37Entry:
+def _page(screen: _Screen) -> Any:
+    return patch(
+        "sapguimcp.tools.table_helpers._read_visible_page_from_tree",
+        side_effect=lambda _session, element_id, *_: screen.rows_of(element_id),
+    )
+
+
+async def _lookup_fm(
+    missing: Iterable[str] = (), *, opens_on: str = "import", screen_out: list[_Screen] | None = None, **kwargs: Any
+) -> SE37Entry:
     with lang.use("DE"):
         t = lang.current("test")
         tabs = {
             name: (next(iter(getattr(t.se37, f"{name}_tab"))), _SE37_ROWS.get(name, []))
             for name in ("attributes", *_SE37_ROWS)
         }
+        tabs.update({name: (tabs[name][0], rows) for name, rows in kwargs.pop("rows", {}).items()})
         for name in missing:
             tabs[name] = ("a label of another release", tabs[name][1])
-        # SAP opens the display screen on the tab ``opens_on``: it stays there if the attributes tab is missing
-        first = opens_on if "attributes" in missing else "attributes"
-        screen = _Screen(tabs, first, lazy=lazy)
-        with (
-            patch("sapguimcp.tools.se37_tools._read_se37_table_control", side_effect=lambda *_: screen.shown),
-            patch("sapguimcp.tools.se37_tools._read_se37_header", return_value={}),
-        ):
+        # SAP opens the display screen on the tab ``opens_on``
+        screen = _Screen(tabs, opens_on, **kwargs)
+        screen.header_tab, screen.header_field = "attributes", "TFTIT-STEXT"
+        if screen_out is not None:
+            screen_out.append(screen)
+
+        def header(*_: Any) -> dict[str, str]:
+            return {"TFTIT-STEXT": "Text"} if screen.header_up() else {}
+
+        with _page(screen), patch("sapguimcp.tools.se37_tools._read_se37_header", side_effect=header):
             entry = await _lookup_fm_desktop(_backend(screen, "Display ZFM"), "ZFM", t)
     assert isinstance(entry, SE37Entry)
     return entry
@@ -138,7 +206,7 @@ async def test_se37_missing_tab_gives_a_warning_and_no_rows(tab: str) -> None:
 
     assert _se37_names(entry) == {**_SE37_NAMES, tab: []}
     (warning,) = entry.warnings
-    assert f"could not be selected: {tab}." in warning
+    assert f"did not come up: {tab}." in warning
 
 
 @pytest.mark.anyio
@@ -148,7 +216,7 @@ async def test_se37_missing_import_tab_is_warned_about() -> None:
 
     assert _se37_names(entry) == {**_SE37_NAMES, "import": []}
     (warning,) = entry.warnings
-    assert "could not be selected: import." in warning
+    assert "did not come up: import." in warning
 
 
 @pytest.mark.anyio
@@ -157,7 +225,7 @@ async def test_se37_missing_attributes_tab_is_warned_about() -> None:
 
     assert _se37_names(entry) == _SE37_NAMES
     (warning,) = entry.warnings
-    assert "could not be selected: attributes (header data)." in warning
+    assert "did not come up: attributes (header data)." in warning
     assert "false" in warning  # is_rfc_enabled is false without the header data
 
 
@@ -170,7 +238,7 @@ async def test_se37_import_is_read_from_its_own_tab_without_the_attributes_tab(o
 
     assert _se37_names(entry) == _SE37_NAMES
     (warning,) = entry.warnings
-    assert "could not be selected: attributes (header data)." in warning
+    assert "did not come up: attributes (header data)." in warning
 
 
 @pytest.mark.anyio
@@ -180,7 +248,7 @@ async def test_se37_without_the_attributes_and_the_import_tab_lists_no_import(op
 
     assert _se37_names(entry) == {**_SE37_NAMES, "import": []}
     (warning,) = entry.warnings
-    assert "could not be selected: attributes (header data), import." in warning
+    assert "did not come up: attributes (header data), import." in warning
 
 
 @pytest.mark.anyio
@@ -189,7 +257,7 @@ async def test_se37_all_missing_tabs_are_named_in_one_warning() -> None:
 
     assert _se37_names(entry) == {**_SE37_NAMES, "export": [], "tables": []}
     (warning,) = entry.warnings
-    assert "could not be selected: export, tables." in warning
+    assert "did not come up: export, tables." in warning
 
 
 @pytest.mark.anyio
@@ -211,18 +279,24 @@ def _se24_tabs(t: Any) -> dict[str, tuple[str, Rows]]:
     return {name: (next(iter(getattr(t.se24, f"{name}_tab"))), tab_rows) for name, tab_rows in rows.items()}
 
 
-async def _lookup_class(missing: Iterable[str] = (), *, lazy: bool = False) -> SE24Entry:
+async def _lookup_class(
+    missing: Iterable[str] = (), *, opens_on: str = "properties", screen_out: list[_Screen] | None = None, **kwargs: Any
+) -> SE24Entry:
     with lang.use("DE"):
         t = lang.current("test")
         tabs = _se24_tabs(t)
+        tabs.update({name: (tabs[name][0], rows) for name, rows in kwargs.pop("rows", {}).items()})
         for name in missing:
             tabs[name] = ("a label of another release", tabs[name][1])
-        # The display screen starts on a tab without table rows, so that the methods tab has to be selected
-        screen = _Screen(tabs, "properties", lazy=lazy)
-        with (
-            patch("sapguimcp.tools.se24_tools.read_table_control_all_rows", side_effect=lambda *_: screen.shown),
-            patch("sapguimcp.tools.se24_tools._read_se24_header", return_value={}),
-        ):
+        screen = _Screen(tabs, opens_on, **kwargs)
+        screen.header_tab, screen.header_field = "properties", "VSEOCLASS-DESCRIPT"
+        if screen_out is not None:
+            screen_out.append(screen)
+
+        def header(*_: Any) -> dict[str, str]:
+            return {"description": "Text"} if screen.header_up() else {}
+
+        with _page(screen), patch("sapguimcp.tools.se24_tools._read_se24_header", side_effect=header):
             entry = await _lookup_class_desktop(_backend(screen, "Display ZCL"), "ZCL", t)
     assert isinstance(entry, SE24Entry)
     return entry
@@ -255,7 +329,7 @@ async def test_se24_missing_tab_gives_a_warning_and_no_rows(tab: str) -> None:
 
     assert _se24_names(entry) == {**_SE24_NAMES, **({} if tab == "properties" else {tab: []})}
     (warning,) = entry.warnings
-    assert f"could not be selected: {_SE24_WARNED.get(tab, tab)}." in warning
+    assert f"did not come up: {_SE24_WARNED.get(tab, tab)}." in warning
     assert "false" in warning  # is_final and is_abstract are false without the header data
 
 
@@ -265,7 +339,7 @@ async def test_se24_all_missing_tabs_are_named_in_one_warning() -> None:
 
     assert _se24_names(entry) == {**_SE24_NAMES, "attributes": [], "interfaces": []}
     (warning,) = entry.warnings
-    assert "could not be selected: attributes (attribute list), interfaces." in warning
+    assert "did not come up: attributes (attribute list), interfaces." in warning
 
 
 @pytest.mark.anyio
@@ -276,13 +350,125 @@ async def test_se24_tab_after_a_missing_one_waits_for_its_own_rows() -> None:
     assert _se24_names(entry) == {**_SE24_NAMES, "attributes": []}
 
 
+# --- a tab that is found but does not come up (#1245) -------------------------------------------------------------
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("fault", ["stuck", "blank"])
+@pytest.mark.parametrize("tab", ["import", "export", "changing", "tables", "exceptions"])
+async def test_se37_tab_that_does_not_come_up_gives_a_warning_and_no_rows(tab: str, fault: str) -> None:
+    entry = await _lookup_fm(opens_on="attributes", **{fault: [tab]})
+
+    assert _se37_names(entry) == {**_SE37_NAMES, tab: []}
+    (warning,) = entry.warnings
+    assert f"did not come up: {tab}." in warning
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("fault", ["stuck", "blank"])
+@pytest.mark.parametrize("tab", ["methods", "attributes", "interfaces", "properties"])
+async def test_se24_tab_that_does_not_come_up_gives_a_warning_and_no_rows(tab: str, fault: str) -> None:
+    opens_on = "attributes" if tab == "properties" else "properties"
+    entry = await _lookup_class(opens_on=opens_on, **{fault: [tab]})
+
+    assert _se24_names(entry) == {**_SE24_NAMES, **({} if tab == "properties" else {tab: []})}
+    (warning,) = entry.warnings
+    assert f"did not come up: {_SE24_WARNED.get(tab, tab)}." in warning
+
+
+@pytest.mark.anyio
+async def test_se37_attributes_tab_that_does_not_come_up_is_warned_about() -> None:
+    entry = await _lookup_fm(stuck=["attributes"])
+
+    assert _se37_names(entry) == _SE37_NAMES
+    assert entry.description == ""
+    (warning,) = entry.warnings
+    assert "did not come up: attributes (header data)." in warning
+
+
+@pytest.mark.anyio
+async def test_se37_slow_tabs_that_come_up_in_time_are_read() -> None:
+    entry = await _lookup_fm(opens_on="attributes", lazy=True)
+
+    assert _se37_names(entry) == _SE37_NAMES
+    assert entry.description == "Text"
+    assert entry.warnings == []
+
+
+@pytest.mark.anyio
+async def test_se24_slow_tabs_that_come_up_in_time_are_read() -> None:
+    entry = await _lookup_class(lazy=True)
+
+    assert _se24_names(entry) == _SE24_NAMES
+    assert entry.description == "Text"
+    assert entry.warnings == []
+
+
+@pytest.mark.anyio
+async def test_se37_empty_tabs_give_no_warning() -> None:
+    entry = await _lookup_fm(opens_on="attributes", rows={name: [] for name in _SE37_ROWS})
+
+    assert _se37_names(entry) == {name: [] for name in _SE37_ROWS}
+    assert entry.warnings == []
+
+
+@pytest.mark.anyio
+async def test_se24_empty_tabs_give_no_warning() -> None:
+    entry = await _lookup_class(rows={name: [] for name in _SE24_NAMES})
+
+    assert _se24_names(entry) == {name: [] for name in _SE24_NAMES}
+    assert entry.warnings == []
+
+
+@pytest.mark.anyio
+async def test_tabs_that_come_up_at_once_need_no_wait_but_for_the_header() -> None:
+    screens: list[_Screen] = []
+    await _lookup_fm(opens_on="attributes", screen_out=screens)
+    await _lookup_class(screen_out=screens)
+
+    assert [screen.waits for screen in screens] == [2, 2]  # after F7 and for the header, none for a tab with rows
+    assert screens[0].clicks == ["attributes", *_SE37_ROWS]
+    assert screens[1].clicks == ["methods", "attributes", "interfaces", "properties"]
+
+
+# --- SAP opens the class on another tab than the methods tab (#1246) -----------------------------------------------
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("opens_on", ["attributes", "interfaces"])
+async def test_se24_methods_are_read_when_sap_opens_on_another_tab(opens_on: str) -> None:
+    entry = await _lookup_class(opens_on=opens_on)
+
+    assert _se24_names(entry) == _SE24_NAMES
+    assert entry.warnings == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("opens_on", ["attributes", "interfaces"])
+async def test_se24_missing_methods_tab_is_warned_about_when_sap_opens_on_another_tab(opens_on: str) -> None:
+    entry = await _lookup_class(["methods"], opens_on=opens_on)
+
+    assert _se24_names(entry) == {**_SE24_NAMES, "methods": []}
+    (warning,) = entry.warnings
+    assert "did not come up: methods." in warning
+
+
+@pytest.mark.anyio
+async def test_se24_methods_tab_in_front_is_read_without_a_click() -> None:
+    screens: list[_Screen] = []
+    entry = await _lookup_class(opens_on="methods", screen_out=screens)
+
+    assert _se24_names(entry) == _SE24_NAMES
+    assert screens[0].clicks == ["attributes", "interfaces", "properties"]
+
+
 @pytest.mark.parametrize("register", [register_se37_tools, register_se24_tools])
 def test_the_tool_description_names_the_warning_for_a_tab(register: Any) -> None:
     mcp = FastMCP("test")
     register(mcp)
     (tool,) = asyncio.run(mcp.list_tools())
     assert "warnings" in (tool.description or "")
-    assert "a tab could not be selected" in (tool.description or "")
+    assert "did not come up" in (tool.description or "")
     assert "false" in (tool.description or "")
 
 

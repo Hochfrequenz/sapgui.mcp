@@ -203,18 +203,18 @@ async def test_click_tab_falls_back_to_english_label_and_reports_missing(lang_de
 @pytest.mark.anyio
 async def test_read_tab_rows_populated_tab_needs_no_extra_wait(lang_de: LanguagePack) -> None:
     backend = _tab_backend([[{"Parametername": "B"}]])
-    rows = await _read_tab_rows(backend, lang_de.se37.export_tab, [{"Parametername": "A"}])
+    rows = await _read_tab_rows(backend, lang_de.se37.export_tab)
     assert rows == [{"Parametername": "B"}]
     backend.wait_for_condition.assert_not_awaited()
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("first_read", [[], [{"Parametername": "A"}]], ids=["empty", "same_as_previous_tab"])
+@pytest.mark.parametrize("first_read", [[], None], ids=["empty", "no_table_of_the_tab_yet"])
 async def test_read_tab_rows_waits_for_tab_table_and_rereads(
-    lang_de: LanguagePack, first_read: list[dict[str, str]]
+    lang_de: LanguagePack, first_read: list[dict[str, str]] | None
 ) -> None:
     backend = _tab_backend([first_read, [{"Parametername": "B"}]])
-    rows = await _read_tab_rows(backend, lang_de.se37.export_tab, [{"Parametername": "A"}])
+    rows = await _read_tab_rows(backend, lang_de.se37.export_tab)
     assert rows == [{"Parametername": "B"}]
     backend.wait_for_condition.assert_awaited_once()
     assert backend.wait_for_condition.await_args.args[0].__qualname__.startswith("tab_table_control_loaded.")
