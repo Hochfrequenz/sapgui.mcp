@@ -274,8 +274,9 @@ async def _lookup_fm_desktop(  # pylint: disable=too-many-locals
     # The header data (function group, short text, package, RFC) is on the attributes tab, whose subscreen is only
     # instantiated once the tab is selected
     unselected_tabs: list[str] = []
-    if await _click_tab(backend, t.se37.attributes_tab) is None:
-        unselected_tabs.append("attributes")
+    header_tab_selected = await _click_tab(backend, t.se37.attributes_tab) is not None
+    if not header_tab_selected:
+        unselected_tabs.append("attributes (header data)")  # lang-ok: our own message
     # Idle does not prove that the subscreen is there: wait for the short text field of the tab
     if not await backend.wait_for_condition(
         named_text_field_present((_HEADER_SHORT_TEXT,)), timeout_ms=3000, poll_ms=250
@@ -283,21 +284,14 @@ async def _lookup_fm_desktop(  # pylint: disable=too-many-locals
         logger.warning("SE37 attributes tab: the short text field did not appear within 3 s")
     header = await com.run(lambda: _read_se37_header(session, _flatten), retry_server_fault=True)
 
-    # Read Import tab: try reading first (default tab), click only if table is empty.
-    # SAP lazily instantiates tab subscreen controls — the table control may not
-    # exist in the widget tree until the tab is explicitly activated by a click.
-    import_rows = await com.run(lambda: _read_se37_table_control(session, _flatten), retry_server_fault=True)
-    if not import_rows:
-        selected_rows = await _read_tab_rows(backend, t.se37.import_tab, import_rows)
-        if selected_rows is None:
-            unselected_tabs.append("import")
-        else:
-            import_rows = selected_rows
-
-    # Read Export, Changing, Tables and Exceptions tabs
-    shown_rows = import_rows  # the rows of the last tab that was selected: they stay until the next one is there
+    # Read the parameter and exception tabs, each only after it has been selected. The attributes tab has no table
+    # control; without it in front, the screen can be on any tab, whose rows stay until the next one is there (#1241).
+    shown_rows: list[dict[str, str]] = []
+    if not header_tab_selected:
+        shown_rows = await com.run(lambda: _read_se37_table_control(session, _flatten), retry_server_fault=True)
     tab_rows: list[list[dict[str, str]]] = []
     for tab_name, tab in (
+        ("import", t.se37.import_tab),
         ("export", t.se37.export_tab),
         ("changing", t.se37.changing_tab),
         ("tables", t.se37.tables_tab),
@@ -309,7 +303,7 @@ async def _lookup_fm_desktop(  # pylint: disable=too-many-locals
         else:
             shown_rows = selected_rows
         tab_rows.append(selected_rows or [])
-    export_rows, changing_rows, tables_rows, exc_rows = tab_rows
+    import_rows, export_rows, changing_rows, tables_rows, exc_rows = tab_rows
 
     # Parse exceptions
     exceptions: list[SE37Exception] = []
@@ -432,7 +426,8 @@ def register_se37_tools(mcp: FastMCP) -> None:
             "reference type, "
             "default value, optional flag, and description. "
             "An entry's warnings say if the typing column was not found (then a null typing does not mean untyped), "
-            "if a tab could not be selected (then what it holds may be missing) "
+            "if a tab could not be selected (then what it holds may be missing: an empty list or value, or false, "
+            "there says nothing about the function module) "
             "or if the name column of a tab was not found (then entries are missing, "
             "and an empty list does not mean there are none)."
         ),

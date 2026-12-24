@@ -83,7 +83,7 @@ def _backend(screen: _Screen, title: str) -> Any:
     return backend
 
 
-async def _lookup_fm(missing: Iterable[str] = (), *, lazy: bool = False) -> SE37Entry:
+async def _lookup_fm(missing: Iterable[str] = (), *, lazy: bool = False, opens_on: str = "import") -> SE37Entry:
     with lang.use("DE"):
         t = lang.current("test")
         tabs = {
@@ -92,8 +92,8 @@ async def _lookup_fm(missing: Iterable[str] = (), *, lazy: bool = False) -> SE37
         }
         for name in missing:
             tabs[name] = ("a label of another release", tabs[name][1])
-        # The display screen starts on the import tab: the lookup stays there if the attributes tab is missing
-        first = "import" if "attributes" in missing else "attributes"
+        # SAP opens the display screen on the tab ``opens_on``: it stays there if the attributes tab is missing
+        first = opens_on if "attributes" in missing else "attributes"
         screen = _Screen(tabs, first, lazy=lazy)
         with (
             patch("sapguimcp.tools.se37_tools._read_se37_table_control", side_effect=lambda *_: screen.shown),
@@ -157,7 +157,30 @@ async def test_se37_missing_attributes_tab_is_warned_about() -> None:
 
     assert _se37_names(entry) == _SE37_NAMES
     (warning,) = entry.warnings
-    assert "could not be selected: attributes." in warning
+    assert "could not be selected: attributes (header data)." in warning
+    assert "false" in warning  # is_rfc_enabled is false without the header data
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("lazy", [False, True])
+@pytest.mark.parametrize("opens_on", ["import", "export", "changing", "tables"])
+async def test_se37_import_is_read_from_its_own_tab_without_the_attributes_tab(opens_on: str, lazy: bool) -> None:
+    """The screen is then on the tab SAP opened on, whose rows are no import parameters."""
+    entry = await _lookup_fm(["attributes"], lazy=lazy, opens_on=opens_on)
+
+    assert _se37_names(entry) == _SE37_NAMES
+    (warning,) = entry.warnings
+    assert "could not be selected: attributes (header data)." in warning
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("opens_on", ["import", "export", "changing", "tables"])
+async def test_se37_without_the_attributes_and_the_import_tab_lists_no_import(opens_on: str) -> None:
+    entry = await _lookup_fm(["attributes", "import"], opens_on=opens_on)
+
+    assert _se37_names(entry) == {**_SE37_NAMES, "import": []}
+    (warning,) = entry.warnings
+    assert "could not be selected: attributes (header data), import." in warning
 
 
 @pytest.mark.anyio
@@ -213,6 +236,7 @@ def _se24_names(entry: SE24Entry) -> dict[str, list[str]]:
     }
 
 
+_SE24_WARNED = {"attributes": "attributes (attribute list)", "properties": "properties (header data)"}
 _SE24_NAMES = {"methods": ["GET_DATA"], "attributes": ["MV_DATA"], "interfaces": ["IF_DEMO"]}
 
 
@@ -231,7 +255,8 @@ async def test_se24_missing_tab_gives_a_warning_and_no_rows(tab: str) -> None:
 
     assert _se24_names(entry) == {**_SE24_NAMES, **({} if tab == "properties" else {tab: []})}
     (warning,) = entry.warnings
-    assert f"could not be selected: {tab}." in warning
+    assert f"could not be selected: {_SE24_WARNED.get(tab, tab)}." in warning
+    assert "false" in warning  # is_final and is_abstract are false without the header data
 
 
 @pytest.mark.anyio
@@ -240,7 +265,7 @@ async def test_se24_all_missing_tabs_are_named_in_one_warning() -> None:
 
     assert _se24_names(entry) == {**_SE24_NAMES, "attributes": [], "interfaces": []}
     (warning,) = entry.warnings
-    assert "could not be selected: attributes, interfaces." in warning
+    assert "could not be selected: attributes (attribute list), interfaces." in warning
 
 
 @pytest.mark.anyio
@@ -258,6 +283,7 @@ def test_the_tool_description_names_the_warning_for_a_tab(register: Any) -> None
     (tool,) = asyncio.run(mcp.list_tools())
     assert "warnings" in (tool.description or "")
     assert "a tab could not be selected" in (tool.description or "")
+    assert "false" in (tool.description or "")
 
 
 def test_the_warnings_of_an_se24_entry_are_described() -> None:

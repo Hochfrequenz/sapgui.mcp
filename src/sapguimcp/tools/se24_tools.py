@@ -312,7 +312,10 @@ async def _lookup_class_desktop(  # pylint: disable=too-many-locals,too-many-sta
 
     shown_rows = methods_raw  # the rows of the last tab that was selected: they stay until the next one is there
     tab_rows: list[list[dict[str, str]]] = []
-    for tab_name, tab in (("attributes", t.se24.attributes_tab), ("interfaces", t.se24.interfaces_tab)):
+    for tab_name, tab in (
+        ("attributes (attribute list)", t.se24.attributes_tab),  # lang-ok: our own message
+        ("interfaces", t.se24.interfaces_tab),
+    ):
         selected_rows = await _read_tab_rows(backend, tab, previous_rows=shown_rows)
         if selected_rows is None:
             unselected_tabs.append(tab_name)
@@ -324,7 +327,7 @@ async def _lookup_class_desktop(  # pylint: disable=too-many-locals,too-many-sta
     # The header data (description, package, superclass, final, abstract) is on the properties tab. It is read last:
     # that tab has a table control of its own (type groups) that must not be taken for the methods of the class.
     if await _click_tab(backend, t.se24.properties_tab) is None:
-        unselected_tabs.append("properties")
+        unselected_tabs.append("properties (header data)")  # lang-ok: our own message
     # SAP instantiates the subscreen lazily and idle does not prove that it is there: wait for its description field
     if not await backend.wait_for_condition(
         named_text_field_present(_HEADER_DESCRIPTION_FIELDS), timeout_ms=3000, poll_ms=250
@@ -445,8 +448,8 @@ def register_se24_tools(mcp: FastMCP) -> None:
             "Returns class structure including methods with parameters, "
             "attributes, and implemented interfaces. Supports single class or list of classes. "
             "Each method includes: name, visibility, parameters, exceptions, and description. "
-            "An entry's warnings say if a tab could not be selected (then what it holds may be missing, "
-            "and an empty list or value does not mean there is none)."
+            "An entry's warnings say if a tab could not be selected (then what it holds may be missing: "
+            "an empty list or value, or false, there says nothing about the class)."
         ),
     )
     async def sap_se24_lookup(
