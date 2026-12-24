@@ -214,3 +214,12 @@ def read_table_control_all_rows(
         except Exception:  # pylint: disable=broad-exception-caught
             pass
     return rows
+
+
+def unselected_tabs_warning(tabs: list[str]) -> str:
+    """The warning of a lookup entry for tabs that could not be selected (#1241)."""
+    return (
+        "These tabs could not be selected: "  # lang-ok: our own message
+        f"{', '.join(tabs)}. What they hold may be missing from this result: an empty list, an empty value or false "
+        "there says nothing about the object."
+    )
