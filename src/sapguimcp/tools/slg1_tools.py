@@ -436,6 +436,7 @@ def register_slg1_tools(mcp: FastMCP) -> None:
                 log_count=result.log_count,
                 total_messages=total_messages,
                 logs_truncated=result.logs_truncated,
+                warnings=result.warnings,
                 retrieved_at=result.retrieved_at,
             )
 
