@@ -33,7 +33,7 @@ from sapguimcp.tools.desktop_wait_predicates import (
     screen_changed,
     tab_table_control_loaded,
 )
-from sapguimcp.tools.table_helpers import read_table_control_all_rows, unselected_tabs_warning
+from sapguimcp.tools.table_helpers import read_tab_table_rows, tabs_not_read_warning
 
 if TYPE_CHECKING:
     from sapguimcp.backend.desktop import DesktopBackend
@@ -207,32 +207,30 @@ def _read_se24_header(session: Any, flatten_fn: Any, t: LanguagePack) -> dict[st
     return values
 
 
-async def _read_tab_rows(
-    backend: DesktopBackend, tab: Text, previous_rows: list[dict[str, str]]
-) -> list[dict[str, str]] | None:
-    """Select a tab and read its table control (#928). None if the tab could not be selected: the table control on
-    the screen is then that of another tab (#1241).
+async def _read_tab_rows(backend: DesktopBackend, tab: Text) -> list[dict[str, str]] | None:
+    """Select a tab and read its table control (#928). None if the tab could not be selected (#1241) or did not come
+    up (#1245): a table control on the screen is then that of another tab.
 
-    SAP instantiates a tab page's subscreen lazily, so right after the click the table control may not exist yet
-    (reads as empty) or the previous tab's rows may still be returned. Only in those cases, i.e. empty rows or
-    rows identical to ``previous_rows``, wait until the clicked tab's own table control is in the tree and read
-    again. A populated tab therefore costs no extra wait.
+    SAP instantiates a tab page's subscreen lazily, so right after the click the table control may not exist yet.
+    Only if the tab shows no rows, wait until its table control is in the tree and read again. A populated tab
+    therefore costs no extra wait.
     """
     from sapguimcp.backend.desktop._element_finder import _flatten  # pylint: disable=import-outside-toplevel
 
     session = backend.require_session()
     com = backend.com
 
-    def _read_tc() -> list[dict[str, str]]:
-        return read_table_control_all_rows(session, _flatten)
-
     label = await _click_tab(backend, tab)
     if label is None:
         return None
+
+    def _read_tc() -> list[dict[str, str]] | None:
+        return read_tab_table_rows(session, _flatten, (label,))
+
     rows = await com.run(_read_tc, retry_server_fault=True)
-    if not rows or rows == previous_rows:
+    if not rows:
         if not await backend.wait_for_condition(tab_table_control_loaded(label), timeout_ms=3000, poll_ms=250):
-            logger.debug("SE24 tab %s: table control did not appear within 3 s", label)
+            logger.warning("SE24 tab %s: its table control did not appear within 3 s", label)
         rows = await com.run(_read_tc, retry_server_fault=True)
     return rows
 
@@ -295,45 +293,40 @@ async def _lookup_class_desktop(  # pylint: disable=too-many-locals,too-many-sta
     session = backend.require_session()
     com = backend.com
 
-    def _read_tc() -> list[dict[str, str]]:
-        return read_table_control_all_rows(session, _flatten)
-
-    # Read methods tab: try reading first (default tab), click only if table is empty.
-    # SAP lazily instantiates tab subscreen controls — the table control may not
-    # exist in the widget tree until the tab is explicitly activated by a click.
-    methods_raw = await com.run(_read_tc, retry_server_fault=True)
-    unselected_tabs: list[str] = []
+    # Methods: SAP usually opens on their tab, then no click is needed. Its table control is read without one only
+    # if it is below the methods tab page: SAP may open on another tab that has a table control too (#1246). It is
+    # clicked if not, or if it lists nothing: SAP creates a tab's controls lazily.
+    methods_raw = await com.run(
+        lambda: read_tab_table_rows(session, _flatten, tuple(t.se24.methods_tab)), retry_server_fault=True
+    )
+    tabs_not_read: list[str] = []
     if not methods_raw:
-        selected_rows = await _read_tab_rows(backend, t.se24.methods_tab, previous_rows=[])
-        if selected_rows is None:
-            unselected_tabs.append("methods")
-        else:
-            methods_raw = selected_rows
+        methods_raw = await _read_tab_rows(backend, t.se24.methods_tab)
 
-    shown_rows = methods_raw  # the rows of the last tab that was selected: they stay until the next one is there
     tab_rows: list[list[dict[str, str]]] = []
+    if methods_raw is None:
+        tabs_not_read.append("methods")
     for tab_name, tab in (
         ("attributes (attribute list)", t.se24.attributes_tab),  # lang-ok: our own message
         ("interfaces", t.se24.interfaces_tab),
     ):
-        selected_rows = await _read_tab_rows(backend, tab, previous_rows=shown_rows)
+        selected_rows = await _read_tab_rows(backend, tab)
         if selected_rows is None:
-            unselected_tabs.append(tab_name)
-        else:
-            shown_rows = selected_rows
+            tabs_not_read.append(tab_name)
         tab_rows.append(selected_rows or [])
     attrs_raw, intfs_raw = tab_rows
 
     # The header data (description, package, superclass, final, abstract) is on the properties tab. It is read last:
     # that tab has a table control of its own (type groups) that must not be taken for the methods of the class.
-    if await _click_tab(backend, t.se24.properties_tab) is None:
-        unselected_tabs.append("properties (header data)")  # lang-ok: our own message
+    await _click_tab(backend, t.se24.properties_tab)
     # SAP instantiates the subscreen lazily and idle does not prove that it is there: wait for its description field
     if not await backend.wait_for_condition(
         named_text_field_present(_HEADER_DESCRIPTION_FIELDS), timeout_ms=3000, poll_ms=250
     ):
         logger.warning("SE24 properties tab: the description field did not appear within 3 s")
     header = await com.run(lambda: _read_se24_header(session, _flatten, t), retry_server_fault=True)
+    if "description" not in header:  # lang-ok: key; no description field, the tab is not up
+        tabs_not_read.append("properties (header data)")  # lang-ok: our own message
 
     # Class or interface: by which description field the properties tab shows (language independent)
     header_type = header.get("object_type")
@@ -344,9 +337,9 @@ async def _lookup_class_desktop(  # pylint: disable=too-many-locals,too-many-sta
     object_type: SE24ObjectType = "interface" if is_interface else "class"  # lang-ok: value
 
     warnings: list[str] = []
-    if unselected_tabs:
-        warnings.append(unselected_tabs_warning(unselected_tabs))
-        logger.warning("SE24 tabs not selected for %s: %s", class_name.upper(), ", ".join(unselected_tabs))
+    if tabs_not_read:
+        warnings.append(tabs_not_read_warning(tabs_not_read))
+        logger.warning("SE24 tabs not selected for %s: %s", class_name.upper(), ", ".join(tabs_not_read))
 
     return SE24Entry(
         class_name=class_name.upper(),
@@ -356,7 +349,7 @@ async def _lookup_class_desktop(  # pylint: disable=too-many-locals,too-many-sta
         superclass=str(header.get("superclass") or "") or None,
         is_abstract=bool(header.get("is_abstract")),
         is_final=bool(header.get("is_final")),
-        methods=_parse_methods(methods_raw, t),
+        methods=_parse_methods(methods_raw or [], t),
         attributes=_parse_attributes(attrs_raw, t),
         interfaces=[name for row in intfs_raw if (name := t.se24.interface_label.first_key(row))],
         warnings=warnings,
@@ -448,8 +441,8 @@ def register_se24_tools(mcp: FastMCP) -> None:
             "Returns class structure including methods with parameters, "
             "attributes, and implemented interfaces. Supports single class or list of classes. "
             "Each method includes: name, visibility, parameters, exceptions, and description. "
-            "An entry's warnings say if a tab could not be selected (then what it holds may be missing: "
-            "an empty list or value, or false, there says nothing about the class)."
+            "An entry's warnings say if a tab could not be selected or did not come up "
+            "(then what it holds may be missing: an empty list or value, or false, there says nothing about the class)."
         ),
     )
     async def sap_se24_lookup(
