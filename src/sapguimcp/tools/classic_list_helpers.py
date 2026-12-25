@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import re
+from itertools import pairwise
 from typing import Any
 
 from sapguimcp.models import TableData
@@ -208,12 +209,14 @@ def _horizontally_fixed_labels(slices: list[dict[int, dict[int, str]]]) -> dict[
 def _horizontal_positions(maximum: int, step: int) -> list[int]:
     """The horizontal scroll positions to read a list from, ``maximum`` (> 0) being the last one.
 
-    With only two of them a scrolling text that appears twice in a row, ``maximum`` columns apart, is on the same
-    screen column in both slices and would be taken for a fixed label. A third slice scrolled by one column breaks
-    that: two labels do not start in neighbouring columns (#1198). With ``maximum`` 1 there is no third position.
+    Two of them are always one column apart; where the steps alone give no such pair, position 1 is read as well.
+    A scrolling label is taken for a fixed one if the same text is on its screen column in every slice. Equal values
+    spaced like the positions do that (``maximum`` apart with two positions, a step apart with more; #1198, #1259).
+    With such a pair it takes equal labels that start in neighbouring columns, which is assumed not to happen. It can:
+    adjacent one-character values may still be taken for fixed ones.
     """
     positions = list(dict.fromkeys([0, *range(step, maximum + 1, step), maximum]))
-    if len(positions) == 2 and maximum > 1:
+    if all(right - left > 1 for left, right in pairwise(positions)):
         positions.insert(1, 1)
     return positions
 
