@@ -9,9 +9,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from sapguimcp.backend.desktop import DesktopBackend
+from sapguimcp.models.base import CheckActivateResult
 from sapguimcp.models.sap_results import PopupInfo, ScreenInfo, StatusBarInfo
 from sapguimcp.tools.desktop_wait_predicates import editor_loaded, editor_loaded_after, window_title_changed
+from sapguimcp.tools.edit_helpers import REVERT_FAILED
 from sapguimcp.tools.se24_edit_tools import (
+    _edit_check_activate_method,
     _open_class_in_change_mode_desktop,
     _select_method_and_open_source_desktop,
 )
@@ -210,7 +213,7 @@ def _method_table_session(method_names: list[str]) -> Any:
 
     def _find(element_id: str, **_: Any) -> Any:
         if element_id == "wnd[0]":
-            return SimpleNamespace(dump_tree=lambda: [element])
+            return SimpleNamespace(text="Class Builder", dump_tree=lambda: [element])
         return SimpleNamespace(com=raw)
 
     return SimpleNamespace(find_by_id=_find, raw=raw)
@@ -296,3 +299,35 @@ def test_editor_loaded_after_with_an_earlier_editor_also_needs_a_new_title() -> 
 def test_window_title_changed() -> None:
     assert not window_title_changed(" Class CL_X display ")(_editor_session("Class CL_X display", editor=False))
     assert window_title_changed("Class CL_X display")(_editor_session("Class CL_X change", editor=False))
+
+
+_BACKUP = "METHOD do_something.\nENDMETHOD."
+_NEW = "METHOD do_something.\n  WRITE 'new'.\nENDMETHOD."
+
+
+@pytest.mark.anyio
+async def test_edit_warns_when_the_revert_itself_fails(lang_de: LanguagePack) -> None:
+    backend = _backend(titles=["Class Builder: Einstieg", "Class Builder: Klasse CL_X anzeigen"])
+    session = _method_table_session(["DO_SOMETHING"])
+    backend.require_session = MagicMock(return_value=session)
+    backend.read_editor_source = AsyncMock(return_value=_BACKUP)
+    # the new source goes in, putting the backup back does not
+    backend.replace_editor_source = AsyncMock(side_effect=[True, False])
+    backend.check_and_activate = AsyncMock(
+        return_value=CheckActivateResult.failure(
+            error="Syntax error in line 2", activated=False, messages=["Syntax error in line 2"]
+        )
+    )
+    backend.leave_transaction_without_saving = AsyncMock(return_value=True)
+
+    result = await _edit_check_activate_method(backend, "CL_X", "DO_SOMETHING", _NEW, lang_de)
+
+    assert not result.success
+    assert not result.activated
+    assert result.backup_source == _BACKUP
+    assert result.check_messages == ["Syntax error in line 2", REVERT_FAILED]
+    assert REVERT_FAILED in (result.error or "")
+    assert [call.args[0] for call in backend.replace_editor_source.await_args_list] == [_NEW, _BACKUP]
+    # no second Ctrl+F3 on a buffer that does not hold the backup: it would save it
+    backend.check_and_activate.assert_awaited_once()
+    backend.leave_transaction_without_saving.assert_awaited_once_with("SE24")

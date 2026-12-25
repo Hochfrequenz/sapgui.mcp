@@ -9,10 +9,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from sapguimcp.backend.desktop import DesktopBackend
-from sapguimcp.models.base import PopupInfo
+from sapguimcp.models.base import CheckActivateResult, PopupInfo
 from sapguimcp.models.sap_results import ScreenInfo, StatusBarInfo
 from sapguimcp.tools.desktop_wait_predicates import editor_loaded_or_popup_open
-from sapguimcp.tools.se38_edit_tools import _navigate_and_open_editor_desktop
+from sapguimcp.tools.edit_helpers import REVERT_FAILED
+from sapguimcp.tools.se38_edit_tools import _edit_check_activate, _navigate_and_open_editor_desktop
 
 if TYPE_CHECKING:
     from sapguimcp.lang import LanguagePack
@@ -97,3 +98,33 @@ async def test_a_popup_ends_the_editor_wait_early() -> None:
         assert not editor_loaded_or_popup_open(no_popup_session)
     with patch.object(DesktopBackend, "_find_editor_shell_raw", return_value=(object(), "AbapEditor")):
         assert editor_loaded_or_popup_open(no_popup_session)
+
+
+_BACKUP = "REPORT ztest."
+_NEW = "REPORT ztest.\n  WRITE 'new'."
+
+
+@pytest.mark.anyio
+async def test_edit_warns_when_the_revert_itself_fails(lang_de: LanguagePack) -> None:
+    backend = _backend(title_after_f6="ABAP Editor: Programm ZTEST aendern")
+    backend.read_editor_source = AsyncMock(return_value=_BACKUP)
+    # the new source goes in, putting the backup back does not
+    backend.replace_editor_source = AsyncMock(side_effect=[True, False])
+    backend.check_and_activate = AsyncMock(
+        return_value=CheckActivateResult.failure(
+            error="Syntax error in line 2", activated=False, messages=["Syntax error in line 2"]
+        )
+    )
+    backend.leave_transaction_without_saving = AsyncMock(return_value=True)
+
+    result = await _edit_check_activate(backend, "ZTEST", _NEW, lang_de)
+
+    assert not result.success
+    assert not result.activated
+    assert result.backup_source == _BACKUP
+    assert result.check_messages == ["Syntax error in line 2", REVERT_FAILED]
+    assert REVERT_FAILED in (result.error or "")
+    assert [call.args[0] for call in backend.replace_editor_source.await_args_list] == [_NEW, _BACKUP]
+    # no second Ctrl+F3 on a buffer that does not hold the backup: it would save it
+    backend.check_and_activate.assert_awaited_once()
+    backend.leave_transaction_without_saving.assert_awaited_once_with("SE38")
