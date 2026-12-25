@@ -11,7 +11,7 @@ import json
 import logging
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, get_args
 
 from fastmcp import FastMCP
 from mcp.types import ToolAnnotations
@@ -168,6 +168,18 @@ def _read_se37_table_control(session: Any, _flatten_fn: Any) -> list[dict[str, s
     return read_table_control_all_rows(session, _flatten_fn, read_checkboxes=True)
 
 
+def _typing_method(cell_text: str) -> SE37TypingMethod | None:
+    """The typing method in the typing cell of a parameter row; None for an untyped parameter.
+
+    A text that is no typing method is logged and reported as None too, the parameter is kept.
+    """
+    text = " ".join(cell_text.upper().split())
+    method = next((method for method in get_args(SE37TypingMethod) if method == text), None)
+    if method is None and text:
+        logger.warning("SE37 typing cell holds no known typing method: %r", cell_text)
+    return method
+
+
 def _parse_se37_params(
     rows: list[dict[str, str]], category: SE37ParameterCategory, t: LanguagePack
 ) -> list[SE37Parameter]:
@@ -177,13 +189,11 @@ def _parse_se37_params(
         name = t.se37.parameter_name_column.first_key(row) or ""
         if not name:
             continue
-        typing_raw = (t.se37.typing_column.first_key(row) or "").upper()
-        typing: SE37TypingMethod = "TYPE" if "TYPE" in typing_raw else "LIKE"
         params.append(
             SE37Parameter(
                 name=name,
                 category=category,
-                typing=typing,
+                typing=_typing_method(t.se37.typing_column.first_key(row) or ""),
                 reference_type=t.se37.type_ref_column.first_key(row) or "",
                 default_value=t.se37.default_column.first_key(row) or None,
                 optional="X" in (t.se37.optional_column.first_key(row) or "").upper(),
@@ -348,7 +358,7 @@ def register_se37_tools(mcp: FastMCP) -> None:
             "USE THIS instead of sap_transaction('SE37') - faster and returns structured data. "
             "Returns function module signature including import/export/changing/tables parameters "
             "and exceptions. Supports single FM or list of FMs. "
-            "Each parameter includes: name, typing (LIKE/TYPE), reference type, "
+            "Each parameter includes: name, typing (LIKE, TYPE or TYPE REF TO; null if untyped), reference type, "
             "default value, optional flag, and description."
         ),
     )

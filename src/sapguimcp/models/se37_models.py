@@ -24,7 +24,7 @@ __all__ = [
 SE37ParameterCategory = Literal["import", "export", "changing", "tables"]
 
 # Typing method (how the type is defined)
-SE37TypingMethod = Literal["LIKE", "TYPE"]
+SE37TypingMethod = Literal["LIKE", "TYPE", "TYPE REF TO"]
 
 
 class SE37Parameter(BaseModel):
@@ -32,7 +32,9 @@ class SE37Parameter(BaseModel):
 
     name: str = Field(description="Parameter name")
     category: SE37ParameterCategory = Field(description="Parameter category")
-    typing: SE37TypingMethod = Field(description="Typing method (LIKE or TYPE)")
+    typing: SE37TypingMethod | None = Field(
+        default=None, description="Typing method (LIKE, TYPE or TYPE REF TO); None for an untyped parameter"
+    )
     reference_type: str = Field(description="Reference type (data element, structure, etc.)")
     default_value: str | None = Field(default=None, description="Default value (import parameters)")
     optional: bool = Field(default=False, description="Whether parameter is optional")
