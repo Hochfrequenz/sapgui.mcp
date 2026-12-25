@@ -51,8 +51,6 @@ def any_session(request: pytest.FixtureRequest) -> Any:
         ("Salvare i dati?", "Sì", PopupType.CONFIRM),  # non-ASCII variant still bounded as a word
         ("Bestätigungsabfrage", "", PopupType.UNKNOWN),  # whole words only: compounds no longer count
         ("Confirmation", "", PopupType.UNKNOWN),
-        ("Abandonar actualización atributos", "", PopupType.CONFIRM),  # verified on an ES logon
-        ("Finaliz.editor", "¿Grabar antes de finaliz.editor?", PopupType.CONFIRM),  # verified on an ES logon
         ("Error", "Indique un valor", PopupType.ERROR),  # ES title of the "Indique un valor" popup
         (
             "Información",

@@ -45,7 +45,8 @@ session_pages=..., keys=...)`, modelled on the same sections of `en.py` (same ki
 3. Settle every text live on SAP GUI for Windows, logged on in the new language. Apart from
    `popup.maintain_in_original` (a screen text), every core field is `Manual` in `sources.py`, so
    `harvest_lang_texts.py` cannot help: read the popup titles (error, information, confirmation,
-   "Inactive Objects", the original-language popup and its button), the activation messages in the
+   "Inactive Objects", the original-language popup and its button), the Yes, No and Cancel buttons of a
+   decision popup (`popup.confirm_buttons`), the activation messages in the
    status bar, the debugger window title and the key names in button tooltips. abapGit's own
    messages are English only; keep the EN values there, as `it.py` does.
 
@@ -139,6 +140,9 @@ These are lessons from migrating DE and EN (#1044, PRs #1055–#1061):
 - **Popup and activation keywords** (`popup.type_*`, `status_type.activation_*`) apply to every
   session (`universal()`). A new language's keyword must never be part of a real EN or DE text
   ("Execute" vs "executed"), so keep them specific; `test_core_pack.py` guards this.
+- **Button labels** (`popup.confirm_buttons`) are compared with the whole label of a button, so a
+  short word such as "No" cannot match a longer label. A popup without a type keyword is a
+  confirmation when its buttons are yes and no, optionally cancel, and nothing else.
 - **Prefer technical IDs over texts.** Before adding a text, check whether the code can use a
   field name (`GD-TAB`), a column `Name`, the program and screen number (`SAPLSD_ENTRY` / `1000`),
   a T100 message ID or a WebGUI `lsdata` attribute. Use it only if it is identical on every

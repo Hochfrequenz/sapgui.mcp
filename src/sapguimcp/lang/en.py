@@ -7,6 +7,7 @@ from sapguimcp.lang.schema import (
     AbapgitSection,
     CatalogSection,
     CommonSection,
+    ConfirmButton,
     DumpSection,
     JobStatus,
     Key,
@@ -49,6 +50,13 @@ EN = LanguagePack(
         type_error=Text(("Error",)),
         type_info=Text(("Information",)),
         type_confirm=Text(("Confirm", "Yes", "No"), word=True),
+        confirm_buttons=canonical(
+            {
+                ConfirmButton.YES: Text(("Yes",)),
+                ConfirmButton.NO: Text(("No",)),
+                ConfirmButton.CANCEL: Text(("Cancel",)),
+            }
+        ),
         inactive_objects=Text(("Inactive Objects",), fold=False),
         original_language_hint=RegexText((r"original[\s\S]*language", r"language[\s\S]*original")),
         maintain_in_original=Text(("Maint. in orig. lang.",)),

@@ -16,6 +16,7 @@ import pytest
 from sapguimcp import lang
 from sapguimcp.lang.de import DE
 from sapguimcp.lang.schema import (
+    ConfirmButton,
     DumpSection,
     JobStatus,
     Key,
@@ -39,6 +40,7 @@ EN = lang.pack_for("EN")
 # Every canonical mapping of the schema and the enum whose members it must cover.
 CANONICAL: dict[str, type[StrEnum]] = {
     "keys.names": Key,
+    "popup.confirm_buttons": ConfirmButton,
     "se09.status": TransportStatus,
     "se24.visibility": Visibility,
     "sm37.status": JobStatus,
@@ -208,7 +210,10 @@ def test_no_variant_maps_to_two_members_in_a_session_view(code: str) -> None:
 
 
 def test_no_variant_maps_to_two_members_in_the_universal_view() -> None:
-    _check_no_collisions("universal", {"keys.names": lang.universal().keys.names})
+    view = lang.universal()
+    _check_no_collisions(
+        "universal", {"keys.names": view.keys.names, "popup.confirm_buttons": view.popup.confirm_buttons}
+    )
 
 
 def test_en_declares_nothing_as_same_as_en() -> None:
