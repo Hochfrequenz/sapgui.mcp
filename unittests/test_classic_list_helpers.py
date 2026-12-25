@@ -454,16 +454,34 @@ def test_equal_values_a_scroll_range_apart_are_all_kept(columns: tuple[int, ...]
         pytest.param(41, [0, 1], id="maximum 1: there is no third position"),
         pytest.param(42, [0, 1, 2], id="maximum 2"),
         pytest.param(60, [0, 1, 20], id="maximum is one step: two positions"),
-        pytest.param(61, [0, 20, 21], id="three positions: no extra read"),
-        pytest.param(100, [0, 20, 40, 60], id="more positions: no extra read"),
+        pytest.param(61, [0, 20, 21], id="steps give a pair one column apart: no extra read"),
+        pytest.param(62, [0, 1, 20, 22], id="last two positions two columns apart"),
+        pytest.param(80, [0, 1, 20, 40], id="three positions a step apart"),
+        pytest.param(100, [0, 1, 20, 40, 60], id="more positions"),
     ],
 )
 def test_a_third_slice_is_read_only_where_there_would_be_two(total: int, expected: list[int]) -> None:
     assert _read_positions(_WideUsr({0: [(0, "a")]}, width=40, total=total)) == expected
 
 
-def test_a_fixed_title_is_still_read_once_with_the_third_slice() -> None:
-    usr = _WideUsr({2: [(0, "data " + "x" * 45)]}, width=40, total=56, fixed={0: [(0, "Report title"), (30, "1")]})
+@pytest.mark.parametrize(
+    ("total", "columns"),
+    [
+        pytest.param(80, (25, 45, 65), id="three positions"),
+        pytest.param(100, (25, 45, 65, 85), id="four positions"),
+    ],
+)
+def test_equal_values_a_scroll_step_apart_are_all_kept(total: int, columns: tuple[int, ...]) -> None:
+    """A step (20) apart, they were on screen column 25 in every slice: taken for a fixed label (#1259)."""
+    usr = _WideUsr({0: [(column, "X") for column in columns]}, width=40, total=total)
+    assert read_classic_list_lines(_session(usr), 100, wide=True) == [  # type: ignore[arg-type]
+        " ".join(["X"] * len(columns))
+    ]
+
+
+@pytest.mark.parametrize("total", [56, 100], ids=["two scroll positions", "more positions"])
+def test_a_fixed_title_is_still_read_once_with_the_extra_slice(total: int) -> None:
+    usr = _WideUsr({2: [(0, "data " + "x" * 45)]}, width=40, total=total, fixed={0: [(0, "Report title"), (30, "1")]})
     assert read_classic_list_lines(_session(usr), 100, wide=True) == [  # type: ignore[arg-type]
         "Report title 1",
         "data " + "x" * 45,
