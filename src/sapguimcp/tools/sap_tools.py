@@ -36,6 +36,7 @@ from fastmcp.utilities.types import Image
 from mcp.types import ToolAnnotations
 
 from sapguimcp import lang
+from sapguimcp.backend.desktop._key_mapping import canonical_key_name
 from sapguimcp.backend.manager import get_backend
 from sapguimcp.lang.schema import Key
 from sapguimcp.mcp_session import get_mcp_session_id
@@ -120,18 +121,12 @@ def _canonical_shortcut(shortcut: str) -> str | None:
     """
     names = lang.universal().keys.names
 
-    def canonical(part: str) -> str:
-        for key, text in names.items():
-            if text.equals(part.strip()):
-                return key.value
-        return part.strip()
-
     if _FUNCTION_KEY.match(shortcut):
         return shortcut
     if any(names[key].equals(shortcut) for key in _SPECIAL_KEYS):
-        return canonical(shortcut)
+        return canonical_key_name(shortcut)
     if any(names[key].contains(shortcut) for key in _MODIFIERS):
-        return "+".join(canonical(part) for part in shortcut.split("+"))
+        return "+".join(canonical_key_name(part) for part in shortcut.split("+"))
     return None
 
 
@@ -569,14 +564,14 @@ def register_sap_tools(mcp: FastMCP) -> None:  # pylint: disable=too-many-statem
         - "F6" - Create Organization (in BP)
         - "F8" - Execute (Ausführen)
         - "Ctrl+S" - Save (Sichern)
-        - "Ctrl+Y" - Select text mode (Markieren)
         - "Shift+F3" - Exit (Beenden)
         - "Enter" - Confirm
         - "Escape" - SAP VKey 12 (F12/Cancel), not the Windows Esc key; screen dependent.
           To dismiss a popup use sap_close_popup.
 
         Args:
-            key: Keyboard shortcut. Use "Ctrl+", "Shift+", "Alt+" prefixes for modifiers.
+            key: Keyboard shortcut. Use "Ctrl+", "Shift+", "Alt+" prefixes for modifiers; "Control+",
+                "Strg+", "Umschalt+" and the other key names of the language packs work too.
             session: Session ID (e.g., "s1", "s2"). None uses primary session.
             agent_id: Agent identifier for binding check. Optional.
 
