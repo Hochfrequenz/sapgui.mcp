@@ -22,9 +22,20 @@ class ST22Dump(BaseModel):
     index: int = Field(description="Position in the list (0-based, for use with dump_index)")
     time: str = Field(description="Time of the dump (HH:MM:SS)")
     program: str = Field(description="ABAP program that caused the dump")
-    include: str | None = Field(default=None, description="Include name (if applicable)")
+    include: str | None = Field(
+        default=None,
+        description=(
+            "Include name. The dump list never fills it (always null): "
+            "call again with dump_index, the detail has it when the dump text shows it."
+        ),
+    )
     error_type: str = Field(description="Runtime error type (e.g., RABAX_STATE, MESSAGE_TYPE_X)")
-    short_text: str = Field(description="Human-readable short description")
+    short_text: str = Field(
+        description=(
+            "Human-readable short description. The dump list never fills it (always empty), also when ST22 shows "
+            "the short text column: call again with dump_index, the detail has it when the dump text shows it."
+        )
+    )
     user: str = Field(description="SAP user who triggered the dump")
 
 
