@@ -55,7 +55,7 @@ This requires the `Z_ABAPGIT_PULL_MCP_SHORTCUT` report (see Prerequisites). It p
 sap_abapgit_pull(repo="YOUR_REPO_NAME", trkorr="DEVK900123", username="github-user", pat="ghp_...")
 ```
 
-`repo` is the abapGit repository name (hyphens allowed, e.g. `MY-PROJECT-ABAP`) or its full `https://` URL. The report matches it exactly, not as a pattern.
+`repo` is the abapGit repository name (hyphens allowed, e.g. `MY-PROJECT-ABAP`) or its full `https://` URL. The report matches it exactly, not as a pattern. Pass the full name: if the status of the report names another repository, the result is a failure that names both, also when `repo` is only a part of that name (old reports accept that, and the pull has then already happened). With a URL, another name is a success whose `message` starts with `Check what was pulled`, because a repository can be renamed in abapGit.
 
 ### Pulling a specific repository by key
 
