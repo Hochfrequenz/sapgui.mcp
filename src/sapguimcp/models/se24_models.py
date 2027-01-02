@@ -179,6 +179,9 @@ class SE24Entry(BaseModel):
     attributes: list[SE24Attribute] = Field(default_factory=list)
     """List of attributes."""
 
+    warnings: list[str] = Field(default_factory=list, description="What could not be read from the screen")
+    """What could not be read from the screen."""
+
     retrieved_at: AwareDatetime
     """When this information was retrieved."""
 

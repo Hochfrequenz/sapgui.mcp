@@ -27,7 +27,7 @@ from sapguimcp.models import (
 )
 from sapguimcp.models.se37_models import SE37Exception, SE37Parameter, SE37ParameterCategory, SE37TypingMethod
 from sapguimcp.tools.desktop_wait_predicates import named_text_field_present, tab_table_control_loaded
-from sapguimcp.tools.table_helpers import read_table_control_all_rows
+from sapguimcp.tools.table_helpers import read_table_control_all_rows, unselected_tabs_warning
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -114,8 +114,9 @@ def _read_se37_header(session: Any, flatten_fn: Any) -> dict[str, str | bool]:
 
 async def _read_tab_rows(
     backend: DesktopBackend, tab: Text, previous_rows: list[dict[str, str]]
-) -> list[dict[str, str]]:
-    """Select a tab and read its table control.
+) -> list[dict[str, str]] | None:
+    """Select a tab and read its table control. None if the tab could not be selected: the table control on the
+    screen is then that of another tab (#1241).
 
     SAP instantiates a tab page's subscreen lazily, so right after the click the table control may not exist yet
     (reads as empty) or the previous tab's rows may still be returned. Only in those cases, i.e. empty rows or
@@ -127,8 +128,10 @@ async def _read_tab_rows(
     session = backend.require_session()
     com = backend.com
     label = await _click_tab(backend, tab)
+    if label is None:
+        return None
     rows = await com.run(lambda: _read_se37_table_control(session, _flatten), retry_server_fault=True)
-    if label is not None and (not rows or rows == previous_rows):
+    if not rows or rows == previous_rows:
         await backend.wait_for_condition(tab_table_control_loaded(label), timeout_ms=3000, poll_ms=250)
         rows = await com.run(lambda: _read_se37_table_control(session, _flatten), retry_server_fault=True)
     return rows
@@ -270,7 +273,10 @@ async def _lookup_fm_desktop(  # pylint: disable=too-many-locals
 
     # The header data (function group, short text, package, RFC) is on the attributes tab, whose subscreen is only
     # instantiated once the tab is selected
-    await _click_tab(backend, t.se37.attributes_tab)
+    unselected_tabs: list[str] = []
+    header_tab_selected = await _click_tab(backend, t.se37.attributes_tab) is not None
+    if not header_tab_selected:
+        unselected_tabs.append("attributes (header data)")  # lang-ok: our own message
     # Idle does not prove that the subscreen is there: wait for the short text field of the tab
     if not await backend.wait_for_condition(
         named_text_field_present((_HEADER_SHORT_TEXT,)), timeout_ms=3000, poll_ms=250
@@ -278,18 +284,26 @@ async def _lookup_fm_desktop(  # pylint: disable=too-many-locals
         logger.warning("SE37 attributes tab: the short text field did not appear within 3 s")
     header = await com.run(lambda: _read_se37_header(session, _flatten), retry_server_fault=True)
 
-    # Read Import tab: try reading first (default tab), click only if table is empty.
-    # SAP lazily instantiates tab subscreen controls — the table control may not
-    # exist in the widget tree until the tab is explicitly activated by a click.
-    import_rows = await com.run(lambda: _read_se37_table_control(session, _flatten), retry_server_fault=True)
-    if not import_rows:
-        import_rows = await _read_tab_rows(backend, t.se37.import_tab, import_rows)
-
-    # Read Export, Changing, Tables and Exceptions tabs
-    export_rows = await _read_tab_rows(backend, t.se37.export_tab, import_rows)
-    changing_rows = await _read_tab_rows(backend, t.se37.changing_tab, export_rows)
-    tables_rows = await _read_tab_rows(backend, t.se37.tables_tab, changing_rows)
-    exc_rows = await _read_tab_rows(backend, t.se37.exceptions_tab, tables_rows)
+    # Read the parameter and exception tabs, each only after it has been selected. The attributes tab has no table
+    # control; without it in front, the screen can be on any tab, whose rows stay until the next one is there (#1241).
+    shown_rows: list[dict[str, str]] = []
+    if not header_tab_selected:
+        shown_rows = await com.run(lambda: _read_se37_table_control(session, _flatten), retry_server_fault=True)
+    tab_rows: list[list[dict[str, str]]] = []
+    for tab_name, tab in (
+        ("import", t.se37.import_tab),
+        ("export", t.se37.export_tab),
+        ("changing", t.se37.changing_tab),
+        ("tables", t.se37.tables_tab),
+        ("exceptions", t.se37.exceptions_tab),
+    ):
+        selected_rows = await _read_tab_rows(backend, tab, shown_rows)
+        if selected_rows is None:
+            unselected_tabs.append(tab_name)
+        else:
+            shown_rows = selected_rows
+        tab_rows.append(selected_rows or [])
+    import_rows, export_rows, changing_rows, tables_rows, exc_rows = tab_rows
 
     # Parse exceptions
     exceptions: list[SE37Exception] = []
@@ -299,6 +313,9 @@ async def _lookup_fm_desktop(  # pylint: disable=too-many-locals
             exceptions.append(SE37Exception(name=name, description=t.se37.short_text_column.first_key(row) or ""))
 
     warnings: list[str] = []
+    if unselected_tabs:
+        warnings.append(unselected_tabs_warning(unselected_tabs))
+        logger.warning("SE37 tabs not selected for %s: %s", fm_name.upper(), ", ".join(unselected_tabs))
     if any(_typing_column_missing(rows, t) for rows in (import_rows, export_rows, changing_rows, tables_rows)):
         warnings.append(
             "The typing column was not found on at least one parameter tab: "
@@ -408,7 +425,9 @@ def register_se37_tools(mcp: FastMCP) -> None:
             "typing_text (that text as SAP shows it, only if not recognised), "
             "reference type, "
             "default value, optional flag, and description. "
-            "An entry's warnings say if the typing column was not found (then a null typing does not mean untyped) "
+            "An entry's warnings say if the typing column was not found (then a null typing does not mean untyped), "
+            "if a tab could not be selected (then what it holds may be missing: an empty list or value, or false, "
+            "there says nothing about the function module) "
             "or if the name column of a tab was not found (then entries are missing, "
             "and an empty list does not mean there are none)."
         ),

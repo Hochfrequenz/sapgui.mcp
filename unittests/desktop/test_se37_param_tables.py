@@ -199,10 +199,10 @@ async def _lookup_with_tabs(
     backend.require_session = MagicMock(return_value=MagicMock())
     backend.click_tab = AsyncMock()
     backend.com = MagicMock()
-    backend.com.run = AsyncMock(side_effect=[{}, import_rows])  # header of the attributes tab, import tab
-    # an import tab that reads as empty is read a second time, after a click on it
-    reread = [] if import_rows else [import_rows]
-    tabs = AsyncMock(side_effect=[*reread, export_rows, changing_rows or [], tables_rows or [], exception_rows or []])
+    backend.com.run = AsyncMock(return_value={})  # header of the attributes tab
+    tabs = AsyncMock(
+        side_effect=[import_rows, export_rows, changing_rows or [], tables_rows or [], exception_rows or []]
+    )
     with patch("sapguimcp.tools.se37_tools._read_tab_rows", new=tabs), lang.use("DE"):
         entry = await _lookup_fm_desktop(backend, "ZFM", lang.current("test"))
     assert isinstance(entry, SE37Entry)

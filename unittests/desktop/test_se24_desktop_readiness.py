@@ -116,7 +116,7 @@ async def test_read_tab_rows_unknown_tab_does_not_wait_for_a_control(lang_de: La
     backend.click_tab = AsyncMock(side_effect=ValueError("no tab"))
     with patch("sapguimcp.tools.se24_tools.read_table_control_all_rows", return_value=[]):
         rows = await _read_tab_rows(backend, lang_de.se24.attributes_tab, previous_rows=[])
-    assert rows == []
+    assert rows is None
     backend.wait_for_condition.assert_not_awaited()
 
 
