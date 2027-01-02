@@ -205,6 +205,19 @@ def _horizontally_fixed_labels(slices: list[dict[int, dict[int, str]]]) -> dict[
     return fixed
 
 
+def _horizontal_positions(maximum: int, step: int) -> list[int]:
+    """The horizontal scroll positions to read a list from, ``maximum`` (> 0) being the last one.
+
+    With only two of them a scrolling text that appears twice in a row, ``maximum`` columns apart, is on the same
+    screen column in both slices and would be taken for a fixed label. A third slice scrolled by one column breaks
+    that: two labels do not start in neighbouring columns (#1198). With ``maximum`` 1 there is no third position.
+    """
+    positions = list(dict.fromkeys([0, *range(step, maximum + 1, step), maximum]))
+    if len(positions) == 2 and maximum > 1:
+        positions.insert(1, 1)
+    return positions
+
+
 def _labels_across_width(usr: Any) -> dict[int, dict[int, str]]:
     """The labels of the screen by row and *absolute* column, also those right of the window (one slice per step).
 
@@ -222,7 +235,7 @@ def _labels_across_width(usr: Any) -> dict[int, dict[int, str]]:
     step = max(page_size - _H_OVERLAP, page_size // 2, 1)
     slices: list[tuple[int, dict[int, dict[int, str]]]] = []
     try:
-        for wanted in dict.fromkeys([0, *range(step, maximum + 1, step), maximum]):
+        for wanted in _horizontal_positions(maximum, step):
             scrollbar.position = wanted
             slices.append((int(scrollbar.position), _cells(usr)[0]))  # SAP clamps: use where it really is
     finally:

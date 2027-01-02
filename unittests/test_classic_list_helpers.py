@@ -5,6 +5,8 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
+
 from sapguimcp.tools.classic_list_helpers import (
     _horizontally_fixed_labels,
     read_classic_list_lines,
@@ -395,7 +397,8 @@ def test_blank_rows_between_fixed_rows_do_not_matter() -> None:
     assert _horizontally_fixed_labels(slices) == {0: {0: "Title"}, 2: {0: "Selection"}}
 
 
-def test_a_fixed_left_key_column_is_read_once_while_the_other_columns_are_stitched() -> None:
+@pytest.mark.parametrize(("total", "second"), [(100, 60), (56, 45)], ids=["four slices", "two scroll positions"])
+def test_a_fixed_left_key_column_is_read_once_while_the_other_columns_are_stitched(total: int, second: int) -> None:
     """SET LEFT SCROLL-BOUNDARY: the key column stays on screen and must not be repeated per slice."""
 
     class _KeyColumnUsr(_WideUsr):
@@ -410,7 +413,58 @@ def test_a_fixed_left_key_column_is_read_once_while_the_other_columns_are_stitch
                         elements.append(_label(first - left, row, visible))
             return elements
 
-    rows = {0: [(10, "col-a"), (60, "col-b")], 1: [(10, "1"), (60, "29")]}
-    usr = _KeyColumnUsr(rows, width=40, total=100)
+    rows = {0: [(10, "col-a"), (second, "col-b")], 1: [(10, "1"), (second, "29")]}
+    usr = _KeyColumnUsr(rows, width=40, total=total)
     lines = read_classic_list_lines(_session(usr), 100, wide=True)  # type: ignore[arg-type]
     assert lines == ["KEY1 col-a col-b", "TOTAL 1 29"]
+
+
+def _read_positions(usr: _WideUsr) -> list[int]:
+    """Read the wide list and return the horizontal scroll position of every ``dump_tree()``."""
+    positions: list[int] = []
+    dump = usr.dump_tree
+
+    def _recorded() -> list[Any]:
+        positions.append(usr.horizontal_scrollbar.position)
+        return dump()
+
+    usr.dump_tree = _recorded  # type: ignore[method-assign]
+    read_classic_list_lines(_session(usr), 100, wide=True)  # type: ignore[arg-type]
+    return positions
+
+
+@pytest.mark.parametrize(
+    "columns",
+    [
+        pytest.param((30, 46), id="one scroll range apart"),
+        pytest.param((30, 38, 46), id="evenly spaced over the scroll range"),
+    ],
+)
+def test_equal_values_a_scroll_range_apart_are_all_kept(columns: tuple[int, ...]) -> None:
+    """With two slices only (maximum 16) both showed "EUR" at screen column 30: taken for a fixed label (#1198)."""
+    usr = _WideUsr({0: [(column, "EUR") for column in columns]}, width=40, total=56)
+    assert read_classic_list_lines(_session(usr), 100, wide=True) == [  # type: ignore[arg-type]
+        " ".join(["EUR"] * len(columns))
+    ]
+
+
+@pytest.mark.parametrize(
+    ("total", "expected"),
+    [
+        pytest.param(41, [0, 1], id="maximum 1: there is no third position"),
+        pytest.param(42, [0, 1, 2], id="maximum 2"),
+        pytest.param(60, [0, 1, 20], id="maximum is one step: two positions"),
+        pytest.param(61, [0, 20, 21], id="three positions: no extra read"),
+        pytest.param(100, [0, 20, 40, 60], id="more positions: no extra read"),
+    ],
+)
+def test_a_third_slice_is_read_only_where_there_would_be_two(total: int, expected: list[int]) -> None:
+    assert _read_positions(_WideUsr({0: [(0, "a")]}, width=40, total=total)) == expected
+
+
+def test_a_fixed_title_is_still_read_once_with_the_third_slice() -> None:
+    usr = _WideUsr({2: [(0, "data " + "x" * 45)]}, width=40, total=56, fixed={0: [(0, "Report title"), (30, "1")]})
+    assert read_classic_list_lines(_session(usr), 100, wide=True) == [  # type: ignore[arg-type]
+        "Report title 1",
+        "data " + "x" * 45,
+    ]
