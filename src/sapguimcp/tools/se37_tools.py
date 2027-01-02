@@ -171,7 +171,8 @@ def _read_se37_table_control(session: Any, _flatten_fn: Any) -> list[dict[str, s
 def _typing_method(cell_text: str) -> SE37TypingMethod | None:
     """The typing method in the typing cell of a parameter row; None for an untyped parameter.
 
-    A text that is no typing method is logged and reported as None too, the parameter is kept.
+    A text that is no typing method is logged and gives None too, the parameter is kept: the caller of this
+    function returns the text in ``typing_text``.
     """
     text = " ".join(cell_text.upper().split())
     method = next((method for method in get_args(SE37TypingMethod) if method == text), None)
@@ -189,11 +190,14 @@ def _parse_se37_params(
         name = t.se37.parameter_name_column.first_key(row) or ""
         if not name:
             continue
+        cell_text = t.se37.typing_column.first_key(row) or ""
+        typing = _typing_method(cell_text)
         params.append(
             SE37Parameter(
                 name=name,
                 category=category,
-                typing=_typing_method(t.se37.typing_column.first_key(row) or ""),
+                typing=typing,
+                typing_text=(cell_text.strip() or None) if typing is None else None,
                 reference_type=t.se37.type_ref_column.first_key(row) or "",
                 default_value=t.se37.default_column.first_key(row) or None,
                 optional="X" in (t.se37.optional_column.first_key(row) or "").upper(),
@@ -202,6 +206,12 @@ def _parse_se37_params(
             )
         )
     return params
+
+
+def _typing_column_missing(rows: list[dict[str, str]], t: LanguagePack) -> bool:
+    """Whether a tab lists parameters but none of its rows has a typing cell, i.e. the column was not found."""
+    parameter_rows = [row for row in rows if t.se37.parameter_name_column.first_key(row)]
+    return bool(parameter_rows) and all(t.se37.typing_column.first_key(row) is None for row in parameter_rows)
 
 
 async def _fill_fm_name_desktop(backend: DesktopBackend, fm_name: str, t: LanguagePack) -> bool:
@@ -279,6 +289,14 @@ async def _lookup_fm_desktop(  # pylint: disable=too-many-locals
         if name:
             exceptions.append(SE37Exception(name=name, description=t.se37.short_text_column.first_key(row) or ""))
 
+    warnings: list[str] = []
+    if any(_typing_column_missing(rows, t) for rows in (import_rows, export_rows, changing_rows, tables_rows)):
+        warnings.append(
+            "The typing column was not found on at least one parameter tab: "
+            "a null typing there does not mean that the parameter is untyped."
+        )
+        logger.warning("SE37 typing column not found for %s", fm_name.upper())
+
     return SE37Entry(
         function_module=fm_name.upper(),
         function_group=str(header.get(_HEADER_GROUP) or "") or None,
@@ -290,6 +308,7 @@ async def _lookup_fm_desktop(  # pylint: disable=too-many-locals
         changing_parameters=_parse_se37_params(changing_rows, "changing", t),
         tables_parameters=_parse_se37_params(tables_rows, "tables", t),
         exceptions=exceptions,
+        warnings=warnings,
         retrieved_at=now,
     )
 
@@ -360,8 +379,10 @@ def register_se37_tools(mcp: FastMCP) -> None:
             "and exceptions. Supports single FM or list of FMs. "
             "Each parameter includes: name, typing (LIKE, TYPE or TYPE REF TO; "
             "null if untyped or if the typing text was not recognised), "
+            "typing_text (that text as SAP shows it, only if not recognised), "
             "reference type, "
-            "default value, optional flag, and description."
+            "default value, optional flag, and description. "
+            "An entry's warnings say if the typing column was not found; then a null typing does not mean untyped."
         ),
     )
     async def sap_se37_lookup(
