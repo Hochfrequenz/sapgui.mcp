@@ -41,6 +41,7 @@ _TAGS: dict[str, Backend] = {
     "popup.type_error": Backend.DESKTOP,
     "popup.type_info": Backend.DESKTOP,
     "popup.type_confirm": Backend.DESKTOP,
+    "popup.confirm_buttons": Backend.DESKTOP,
     "popup.inactive_objects": Backend.DESKTOP,
     "popup.original_language_hint": Backend.DESKTOP,
     "popup.maintain_in_original": Backend.DESKTOP,
