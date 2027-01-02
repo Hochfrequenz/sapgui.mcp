@@ -597,6 +597,10 @@ class TestToolDescriptionsIssue613:
         desc = self._get_tools()["sap_abapgit_pull"].description or ""
         assert len(desc) < 480, f"sap_abapgit_pull description too long: {len(desc)} chars"
 
+    def test_sap_abapgit_pull_description_says_a_failed_call_may_have_pulled(self) -> None:
+        desc = self._get_tools()["sap_abapgit_pull"].description or ""
+        assert "failed call may still have pulled" in desc
+
     def test_sap_abapgit_pull_description_mentions_key(self) -> None:
         desc = self._get_tools()["sap_abapgit_pull"].description or ""
         assert "key" in desc
