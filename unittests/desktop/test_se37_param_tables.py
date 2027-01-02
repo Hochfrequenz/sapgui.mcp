@@ -6,12 +6,16 @@ The tables tab is shortened to 22 of its 26 rows, which is enough to scroll past
 
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
+from fastmcp import FastMCP
+
 from sapguimcp import lang
 from sapguimcp.backend.desktop._element_finder import _flatten
-from sapguimcp.tools.se37_tools import _parse_se37_params, _read_se37_table_control
+from sapguimcp.models.se37_models import SE37Parameter
+from sapguimcp.tools.se37_tools import _parse_se37_params, _read_se37_table_control, register_se37_tools
 
 if TYPE_CHECKING:
     import pytest
@@ -152,3 +156,13 @@ def test_an_unknown_typing_cell_is_reported_as_no_typing_and_logged(caplog: pyte
 
     assert (param.name, param.typing) == ("IV_ODD", None)
     assert any("typing" in record.getMessage() for record in caplog.records)
+
+
+def test_both_meanings_of_a_null_typing_are_described() -> None:
+    """In the result schema and in the tool description (#1221)."""
+    mcp = FastMCP("test")
+    register_se37_tools(mcp)
+    (tool,) = asyncio.run(mcp.list_tools())
+    for description in (SE37Parameter.model_fields["typing"].description or "", tool.description or ""):
+        assert "untyped" in description
+        assert "not recognised" in description

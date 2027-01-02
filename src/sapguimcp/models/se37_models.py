@@ -33,7 +33,11 @@ class SE37Parameter(BaseModel):
     name: str = Field(description="Parameter name")
     category: SE37ParameterCategory = Field(description="Parameter category")
     typing: SE37TypingMethod | None = Field(
-        default=None, description="Typing method (LIKE, TYPE or TYPE REF TO); None for an untyped parameter"
+        default=None,
+        description=(
+            "Typing method (LIKE, TYPE or TYPE REF TO); None for an untyped parameter, or when the typing "
+            "text on the screen was not recognised"
+        ),
     )
     reference_type: str = Field(description="Reference type (data element, structure, etc.)")
     default_value: str | None = Field(default=None, description="Default value (import parameters)")
