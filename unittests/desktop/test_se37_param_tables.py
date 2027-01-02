@@ -7,11 +7,14 @@ The tables tab is shortened to 22 of its 26 rows, which is enough to scroll past
 from __future__ import annotations
 
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sapguimcp import lang
 from sapguimcp.backend.desktop._element_finder import _flatten
 from sapguimcp.tools.se37_tools import _parse_se37_params, _read_se37_table_control
+
+if TYPE_CHECKING:
+    import pytest
 
 # Column titles of the signature table controls on a German logon (Columns(c).Title)
 _TITLES = [
@@ -112,3 +115,40 @@ def test_tables_tab_is_scrolled_past_the_visible_rows() -> None:
 
     assert [p.name for p in params] == _TABLES
     assert [p.name for p in params if not p.optional] == ["RETURN"]
+
+
+# (name, typing, type, default, optional, pass by value, short text): the typing methods besides LIKE and TYPE (#1180)
+_OTHER_TYPINGS = [
+    ("IO_OBJECT", "TYPE REF TO", "CL_GUI_CONTROL", "", False, False, "class reference"),
+    ("IO_HANDLER", "TYPE REF TO", "IF_MESSAGE", "", True, True, "interface reference"),
+    ("IV_ANY", "", "", "", True, False, "untyped"),
+    ("IV_LIKE", "LIKE", "SY-SUBRC", "0", True, True, "like"),
+    ("IV_TYPE", "type", "FLAG", "'X'", True, False, "lower case"),
+]
+
+
+def _parse_rows(rows: list[tuple[Any, ...]]) -> list[Any]:
+    read = _read_se37_table_control(_session(_Table(rows)), _flatten)
+    with lang.use("DE"):
+        return _parse_se37_params(read, "import", lang.current("test"))
+
+
+def test_type_ref_to_and_untyped_parameters_are_kept() -> None:
+    params = _parse_rows(list(_OTHER_TYPINGS))
+
+    got = [(p.name, p.typing, p.reference_type, p.default_value, p.optional, p.pass_by_value) for p in params]
+    assert got == [
+        ("IO_OBJECT", "TYPE REF TO", "CL_GUI_CONTROL", None, False, False),
+        ("IO_HANDLER", "TYPE REF TO", "IF_MESSAGE", None, True, True),
+        ("IV_ANY", None, "", None, True, False),
+        ("IV_LIKE", "LIKE", "SY-SUBRC", "0", True, True),
+        ("IV_TYPE", "TYPE", "FLAG", "'X'", True, False),
+    ]
+
+
+def test_an_unknown_typing_cell_is_reported_as_no_typing_and_logged(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level("WARNING"):
+        (param,) = _parse_rows([("IV_ODD", "TYPE LINE OF", "T", "", False, False, "")])
+
+    assert (param.name, param.typing) == ("IV_ODD", None)
+    assert any("typing" in record.getMessage() for record in caplog.records)
