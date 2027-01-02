@@ -6,12 +6,14 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from fastmcp import FastMCP
 
 from sapguimcp import lang
 from sapguimcp.backend.desktop import DesktopBackend
 from sapguimcp.models import TableData
 from sapguimcp.models.sap_results import ScreenInfo, StatusBarInfo, TableRow
-from sapguimcp.tools.st22_tools import _st22_lookup_desktop
+from sapguimcp.models.st22_models import ST22Dump
+from sapguimcp.tools.st22_tools import _st22_lookup_desktop, register_st22_tools
 
 # The headers read_table returns for the ST22 dump list on SAP S/4HANA 2025 (German logon)
 _TECHNICAL_HEADERS = ["DATUM", "UZEIT", "AHOST", "UNAME", "MANDT", "XHOLD", "ERRORID", "REXCEPTION", "GPROGRAM"]
@@ -131,3 +133,30 @@ async def test_dump_index_does_not_need_the_list_columns() -> None:
         table = TableData(success=True, headers=["FOO"], rows=[row])
         result = await _st22_lookup_desktop(_backend(table), lang.view_for("DE"), "2026-11-18", 0)
     assert result.success
+
+
+@pytest.mark.anyio
+async def test_the_alv_list_leaves_short_text_and_include_empty_without_a_warning() -> None:
+    """What the descriptions say (#1255)."""
+    table = TableData(success=True, headers=_TECHNICAL_HEADERS, rows=[_row(1, "09:15:00", "U", "E", "P")])
+    result = await _lookup(table)
+    assert (result.dumps[0].short_text, result.dumps[0].include) == ("", None)
+    assert result.warnings == []
+
+
+@pytest.mark.parametrize("field", ["short_text", "include"])
+def test_the_field_description_says_that_the_list_never_fills_it(field: str) -> None:
+    description = ST22Dump.model_fields[field].description or ""
+    assert "The dump list never fills it" in description
+    assert "dump_index" in description
+
+
+@pytest.mark.anyio
+async def test_the_tool_description_says_what_the_list_never_fills() -> None:
+    mcp = FastMCP("test")
+    register_st22_tools(mcp)
+    tool = await mcp.get_tool("sap_st22_lookup")
+    assert tool is not None
+    description = tool.description or ""
+    assert "The list never fills short_text (always empty) and include (always null)" in description
+    assert "warnings does not mention them" in description

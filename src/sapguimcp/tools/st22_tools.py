@@ -484,7 +484,8 @@ async def _st22_lookup_desktop(  # pylint: disable=too-many-locals,too-many-bran
             retrieved_at=now,
         )
 
-    # Convert to ST22Dump models
+    # Convert to ST22Dump models. short_text and include stay empty for the ALV grid: its cells are keyed by technical
+    # names, and theirs are not known (#1255). The field descriptions and the tool description say so.
     dumps: list[ST22Dump] = []
     for idx, tr in enumerate(table_data.rows):
         d = tr.data
@@ -584,7 +585,9 @@ def register_st22_tools(mcp: FastMCP) -> None:
             "then call again with dump_index=N to read a specific dump's detail. "
             "By default lists today's dumps. Use date parameter for other dates. "
             "warnings says if a column was not found in the dump list (then its values are missing: an empty value "
-            "there says nothing about the dump)."
+            "there says nothing about the dump). "
+            "The list never fills short_text (always empty) and include (always null), also when ST22 shows the "
+            "short text column, and warnings does not mention them: read them in the detail."
         ),
     )
     async def sap_st22_lookup(  # pylint: disable=redefined-outer-name
