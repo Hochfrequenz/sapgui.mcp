@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import re
+from itertools import pairwise
 from typing import Any
 
 from sapguimcp.models import TableData
@@ -205,6 +206,21 @@ def _horizontally_fixed_labels(slices: list[dict[int, dict[int, str]]]) -> dict[
     return fixed
 
 
+def _horizontal_positions(maximum: int, step: int) -> list[int]:
+    """The horizontal scroll positions to read a list from, ``maximum`` (> 0) being the last one.
+
+    Two of them are always one column apart; where the steps alone give no such pair, position 1 is read as well.
+    A scrolling label is taken for a fixed one if the same text is on its screen column in every slice. Equal values
+    spaced like the positions do that (``maximum`` apart with two positions, a step apart with more; #1198, #1259).
+    With such a pair it takes equal labels that start in neighbouring columns, which is assumed not to happen. It can:
+    adjacent one-character values may still be taken for fixed ones.
+    """
+    positions = list(dict.fromkeys([0, *range(step, maximum + 1, step), maximum]))
+    if all(right - left > 1 for left, right in pairwise(positions)):
+        positions.insert(1, 1)
+    return positions
+
+
 def _labels_across_width(usr: Any) -> dict[int, dict[int, str]]:
     """The labels of the screen by row and *absolute* column, also those right of the window (one slice per step).
 
@@ -222,7 +238,7 @@ def _labels_across_width(usr: Any) -> dict[int, dict[int, str]]:
     step = max(page_size - _H_OVERLAP, page_size // 2, 1)
     slices: list[tuple[int, dict[int, dict[int, str]]]] = []
     try:
-        for wanted in dict.fromkeys([0, *range(step, maximum + 1, step), maximum]):
+        for wanted in _horizontal_positions(maximum, step):
             scrollbar.position = wanted
             slices.append((int(scrollbar.position), _cells(usr)[0]))  # SAP clamps: use where it really is
     finally:
