@@ -99,3 +99,8 @@ class SE37FileSummary(ToolResult):
     failed: int = Field(description="Number of failed lookups")
     sample_entries: list[str] = Field(default_factory=list, description="Sample of successful FM names")
     sample_errors: list[str] = Field(default_factory=list, description="Sample of failed FM names")
+    entries_with_warnings: list[str] = Field(
+        default_factory=list,
+        exclude_if=lambda names: not names,  # a summary without a problem keeps its shape
+        description="Entries with warnings in the output file: something of them could not be read",
+    )

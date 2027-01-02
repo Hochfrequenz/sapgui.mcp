@@ -553,6 +553,7 @@ def register_se24_tools(mcp: FastMCP) -> None:
                 failed=len(final_result.errors),
                 sample_entries=[e.class_name for e in final_result.entries[:5]],
                 sample_errors=[e.class_name for e in final_result.errors[:5]],
+                entries_with_warnings=[e.class_name for e in final_result.entries if e.warnings],
             )
 
         if len(class_list) > MAX_INLINE_OBJECTS:

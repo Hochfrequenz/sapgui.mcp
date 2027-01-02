@@ -472,6 +472,7 @@ def register_se37_tools(mcp: FastMCP) -> None:
                 failed=len(final_result.errors),
                 sample_entries=[e.function_module for e in final_result.entries[:5]],
                 sample_errors=[e.function_module for e in final_result.errors[:5]],
+                entries_with_warnings=[e.function_module for e in final_result.entries if e.warnings],
             )
 
         if len(fm_list) > MAX_INLINE_OBJECTS:

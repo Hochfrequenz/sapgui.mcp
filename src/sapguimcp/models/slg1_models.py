@@ -57,4 +57,9 @@ class SLG1FileSummary(ToolResult):
     log_count: int = Field(description="Number of logs retrieved")
     total_messages: int = Field(description="Total messages across all logs")
     logs_truncated: bool = Field(default=False, description="Whether the log list was truncated")
+    warnings: list[str] = Field(
+        default_factory=list,
+        exclude_if=lambda warnings: not warnings,  # a summary without a problem keeps its shape
+        description="What could not be read from the screen",
+    )
     retrieved_at: AwareDatetime = Field(description="When the data was retrieved")
