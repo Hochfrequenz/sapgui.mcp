@@ -399,6 +399,27 @@ async def test_abapgit_pull_by_key_updates_last_pull(backend) -> None:
     assert before.last_pull_at is None or after.last_pull_at > before.last_pull_at
 
 
+@skip_no_sap
+@skip_no_transport
+@pytest.mark.anyio
+async def test_abapgit_pull_by_package(backend) -> None:
+    """Pull the public test repository by its package; the result names it."""
+    await require_repo_registered(backend, BRANCH_TEST_REPO)
+    repo = await _test_repo(backend)
+    result = await _abapgit_pull_via_api(
+        backend, repo=None, trkorr=DEFAULT_TRANSPORT, username=None, pat=None, package=repo.package
+    )
+    await go_home(backend)
+    assert result.success, f"Pull by package failed: {result.error}"
+    assert result.repo_name == BRANCH_TEST_REPO
+    # the name comes from the list and a warning counts as success: only the last pull time shows that it ran
+    after = await _test_repo(backend)
+    assert after.key == repo.key
+    assert after.last_pull_at is not None
+    # TIMESTAMPL strings (YYYYMMDDhhmmss.fraction, same length): lexicographic order is chronological order
+    assert repo.last_pull_at is None or after.last_pull_at > repo.last_pull_at
+
+
 # ---------------------------------------------------------------------------
 # List tests
 # ---------------------------------------------------------------------------
