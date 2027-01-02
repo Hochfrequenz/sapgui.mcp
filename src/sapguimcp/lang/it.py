@@ -8,6 +8,7 @@ from sapguimcp.lang.schema import (
     AbapgitSection,
     CatalogSection,
     CommonSection,
+    ConfirmButton,
     DumpSection,
     JobStatus,
     Key,
@@ -43,6 +44,7 @@ IT = LanguagePack(
             "keys.names[Ctrl]",
             "keys.names[Escape]",
             "popup.abapgit_no_task",
+            "popup.confirm_buttons[No]",
             "popup.abapgit_transport_required",
             "se24.interface_label",
             "se24.interfaces_tab",
@@ -52,6 +54,8 @@ IT = LanguagePack(
             "st22.date_field",
         }
     ),
+    # No Italian source: SAP Help shows the page keys in English ("PgUp", "PgDn")
+    pending=frozenset({"keys.names[PageUp]", "keys.names[PageDown]"}),
     common=CommonSection(
         display=Text(("Visualizzare",)),
         not_found=Text(("non è stato trovato", "non trovati")),
@@ -64,6 +68,13 @@ IT = LanguagePack(
         type_error=Text(("Errore",)),
         type_info=Text(("Informazione",)),
         type_confirm=Text(("Confermare", "Sì", "No"), word=True),
+        confirm_buttons=canonical(
+            {
+                ConfirmButton.YES: Text(("Sì",)),
+                ConfirmButton.NO: Text(("No",)),
+                ConfirmButton.CANCEL: Text(("Interrompere",)),
+            }
+        ),
         inactive_objects=Text(("Oggetti inattivi",), fold=False),
         original_language_hint=RegexText(("originale[\\s\\S]*lingua", "lingua[\\s\\S]*originale")),
         maintain_in_original=Text(("Agg. in lingua orig.",)),
@@ -103,6 +114,8 @@ IT = LanguagePack(
                 Key.ENTER: Text(("Invio", "Enter", "Inserimento"), word=True),
                 Key.DELETE: Text(("Cancellare", "Delete"), word=True),
                 Key.ESCAPE: Text(("Escape", "Esc"), word=True),
+                Key.PAGE_UP: Text(("PageUp", "Page Up", "PgUp"), word=True),
+                Key.PAGE_DOWN: Text(("PageDown", "Page Down", "PgDn"), word=True),
             }
         ),
     ),

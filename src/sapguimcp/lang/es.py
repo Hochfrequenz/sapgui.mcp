@@ -1,8 +1,8 @@
 """Spanish core language pack (SAP logon language ES, #1081).
 
 PROVISIONAL. Verified on an ES logon and live in every session through ``lang.universal()``: the
-"Error" popup title, the confirmation texts ("Sí" / "No" and the two confirmation popup titles
-"Abandonar actualización atributos" and "Finaliz.editor"), the inactive-objects popup title, the
+"Error" popup title, the confirmation words "Sí" / "No", the confirmation popup buttons "Sí" / "No" /
+"Cancelar", the inactive-objects popup title, the
 debugger window title, the "maintain in original language" button, the activation success text
 ("activado"), the information popup title ("Información"), the original-language dialog title, and
 the key names Ctrl, Alt, Escape, Mayús (Shift) and Enter ("Enter" in the main toolbar, "Intro" in
@@ -13,6 +13,7 @@ remove it from ``pending``. While ``pending`` is not empty, ``sap_login`` report
 """
 
 from sapguimcp.lang.schema import (
+    ConfirmButton,
     CorePack,
     Key,
     KeysSection,
@@ -30,6 +31,7 @@ ES = CorePack(
     same_as_en=frozenset(
         {
             "popup.type_error",
+            "popup.confirm_buttons[No]",
             "keys.names[Alt]",
             "keys.names[Ctrl]",
             "keys.names[Escape]",
@@ -44,10 +46,13 @@ ES = CorePack(
     # tooltip read so far. activation_denied comes from the ES texts of message class EU in T100 (the same
     # texts the status bar shows), not from a failed activation seen on screen: in SE38 a failed activation
     # shows a popup titled "Error al activar" (EU 837), not a status bar text.
+    # The page keys have not been read either.
     pending=frozenset(
         {
             "status_type.activation_denied",
             "keys.names[Delete]",
+            "keys.names[PageUp]",
+            "keys.names[PageDown]",
         }
     ),
     popup=PopupSection(
@@ -56,10 +61,17 @@ ES = CorePack(
         # Verified on an ES logon: F4 in SE38 with a filter that matches nothing opens a popup titled
         # "Información" ("No existen objetos que cumplan los criterios de selección").
         type_info=Text(("Información",)),
+        type_confirm=Text(("Sí", "No"), word=True),
         # Verified on an ES logon: the "Abandonar actualización atributos" popup has the buttons "Sí" / "No",
-        # and "Finaliz.editor" ("¿Grabar antes de finaliz.editor?") has "Sí" / "No" / "Cancelar".
-        # The two titles are listed because the classifier never sees the button labels.
-        type_confirm=Text(("Sí", "No", "Abandonar actualización atributos", "Finaliz.editor"), word=True),
+        # and "Finaliz.editor" ("¿Grabar antes de finaliz.editor?") has "Sí" / "No" / "Cancelar". Neither has
+        # a keyword in its title or text, so their buttons classify them.
+        confirm_buttons=canonical(
+            {
+                ConfirmButton.YES: Text(("Sí",)),
+                ConfirmButton.NO: Text(("No",)),
+                ConfirmButton.CANCEL: Text(("Cancelar",)),
+            }
+        ),
         # Verified on an ES logon: the popup title is "Objetos inactivos de <usuario>".
         inactive_objects=Text(("Objetos inactivos",), fold=False),
         # Verified on an ES logon: SE93 in change mode on an EN-master transaction opens a dialog titled
@@ -114,6 +126,8 @@ ES = CorePack(
                 Key.ENTER: Text(("Enter", "Intro"), word=True),
                 Key.DELETE: Text(("Delete",), word=True),
                 Key.ESCAPE: Text(("Escape", "Esc"), word=True),
+                Key.PAGE_UP: Text(("PageUp", "Page Up", "PgUp"), word=True),
+                Key.PAGE_DOWN: Text(("PageDown", "Page Down", "PgDn"), word=True),
             }
         ),
     ),
