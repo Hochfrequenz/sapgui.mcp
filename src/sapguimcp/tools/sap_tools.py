@@ -36,6 +36,7 @@ from fastmcp.utilities.types import Image
 from mcp.types import ToolAnnotations
 
 from sapguimcp import lang
+from sapguimcp.backend.desktop._key_mapping import canonical_key_name, key_to_vkey
 from sapguimcp.backend.manager import get_backend
 from sapguimcp.lang.schema import Key
 from sapguimcp.mcp_session import get_mcp_session_id
@@ -71,6 +72,7 @@ from sapguimcp.models import (
     TableData,
     ToolInfo,
     TransactionResult,
+    UnsendableShortcut,
 )
 from sapguimcp.tools.sap_list_connections_impl import ConnectionListResult, sap_list_connections_impl
 from sapguimcp.tools.sap_login_impl import sap_login_impl
@@ -104,7 +106,32 @@ _SHORTCUT_PATTERN = re.compile(r"(.+)\s+\(([^)]+)\)$")
 
 _FUNCTION_KEY = re.compile(r"^f\d{1,2}$", re.IGNORECASE)
 _MODIFIERS = (Key.CTRL, Key.SHIFT, Key.ALT)
-_SPECIAL_KEYS = (Key.ENTER, Key.DELETE, Key.ESCAPE)
+_SPECIAL_KEYS = (Key.ENTER, Key.DELETE, Key.ESCAPE, Key.PAGE_UP, Key.PAGE_DOWN)
+
+
+def _is_known_key(key: str) -> bool:
+    """A function key, a special key in any pack's spelling, or a single letter or digit."""
+    specials = {special.value for special in _SPECIAL_KEYS}
+    return bool(_FUNCTION_KEY.match(key)) or canonical_key_name(key) in specials or (len(key) == 1 and key.isalnum())
+
+
+def _with_plus_signs(shortcut: str) -> str | None:
+    """``shortcut`` with ``+`` instead of hyphens between modifiers and key (``Strg-S`` -> ``Strg+S``).
+
+    Hyphenated words are common text, and ``Alt`` and ``Shift`` are words (``Alt-Neu``, ``Shift-Plan``): without
+    Ctrl such a text counts only with a known key, else ``None``. Text that does not start with a modifier is returned
+    unchanged.
+    """
+    parts = re.split(r"\s*[+-]\s*", shortcut)
+    names = lang.universal().keys.names
+    *modifiers, key = parts
+    if "-" not in shortcut or not modifiers or not key:
+        return shortcut
+    if not all(any(names[modifier].equals(part) for modifier in _MODIFIERS) for part in modifiers):
+        return shortcut
+    if Key.CTRL.value not in map(canonical_key_name, modifiers) and not _is_known_key(key):
+        return None
+    return "+".join(parts)
 
 
 def _canonical_shortcut(shortcut: str) -> str | None:
@@ -113,26 +140,34 @@ def _canonical_shortcut(shortcut: str) -> str | None:
     Key names of every language pack are recognized (``lang.universal()``): ``Strg+Umschalt+F1``
     becomes ``Ctrl+Shift+F1``, ``Eingabe`` becomes ``Enter``, as the desktop key mapping accepts them.
 
+    Hyphens after modifiers count like ``+``, see :func:`_with_plus_signs`.
+
     Valid shortcuts are:
     - a function key (F1-F12)
-    - a special key alone (Enter, Delete, Escape and their localized names)
+    - a special key alone (Enter, Delete, Escape, PageUp, PageDown and their localized names)
     - anything with a modifier (Ctrl, Shift, Alt and their localized names) as a whole word
     """
     names = lang.universal().keys.names
-
-    def canonical(part: str) -> str:
-        for key, text in names.items():
-            if text.equals(part.strip()):
-                return key.value
-        return part.strip()
+    plus_spelling = _with_plus_signs(shortcut)
+    if plus_spelling is None:
+        return None
+    shortcut = plus_spelling
 
     if _FUNCTION_KEY.match(shortcut):
         return shortcut
     if any(names[key].equals(shortcut) for key in _SPECIAL_KEYS):
-        return canonical(shortcut)
+        return canonical_key_name(shortcut)
     if any(names[key].contains(shortcut) for key in _MODIFIERS):
-        return "+".join(canonical(part) for part in shortcut.split("+"))
+        return "+".join(canonical_key_name(part) for part in shortcut.split("+"))
     return None
+
+
+def _is_key_combination(shortcut: str) -> bool:
+    """Whether a canonical ``shortcut`` is surely a key: ``nur Alt`` or ``Alt/Neu`` only mention a modifier."""
+    *modifiers, key = (part.strip() for part in shortcut.split("+"))
+    if modifiers:
+        return bool(key) and all(modifier in {m.value for m in _MODIFIERS} for modifier in modifiers)
+    return bool(_FUNCTION_KEY.match(key)) or key in {special.value for special in _SPECIAL_KEYS}
 
 
 def parse_shortcut_from_title(title: str) -> ShortcutInfo | None:
@@ -179,6 +214,15 @@ def parse_shortcut_from_title(title: str) -> ShortcutInfo | None:
         return None
 
     return ShortcutInfo(action=action, shortcut=canonical)
+
+
+def _can_be_pressed(shortcut: str) -> bool:
+    """Whether ``sap_press_key`` can send ``shortcut``: SAP has no key code for e.g. ``Delete`` or ``Alt+F10``."""
+    try:
+        key_to_vkey(shortcut)
+    except KeyError:
+        return False
+    return True
 
 
 # =============================================================================
@@ -569,14 +613,18 @@ def register_sap_tools(mcp: FastMCP) -> None:  # pylint: disable=too-many-statem
         - "F6" - Create Organization (in BP)
         - "F8" - Execute (Ausführen)
         - "Ctrl+S" - Save (Sichern)
-        - "Ctrl+Y" - Select text mode (Markieren)
         - "Shift+F3" - Exit (Beenden)
         - "Enter" - Confirm
+        - "Ctrl+F" - Find, "Ctrl+G" - Find next (in lists)
+        - "PageUp" - Previous page, "PageDown" - Next page (in lists)
+        - "Ctrl+PageUp" - First page, "Ctrl+PageDown" - Last page (in lists)
         - "Escape" - SAP VKey 12 (F12/Cancel), not the Windows Esc key; screen dependent.
           To dismiss a popup use sap_close_popup.
 
         Args:
-            key: Keyboard shortcut. Use "Ctrl+", "Shift+", "Alt+" prefixes for modifiers.
+            key: Keyboard shortcut. Use "Ctrl+", "Shift+", "Alt+" prefixes for modifiers; "Control+",
+                "Strg+", "Umschalt+" and the other key names of the language packs work too. "PageUp",
+                "PageDown", "Ctrl+PageUp", "Ctrl+PageDown" and Ctrl keys like "Ctrl+F" work as well.
             session: Session ID (e.g., "s1", "s2"). None uses primary session.
             agent_id: Agent identifier for binding check. Optional.
 
@@ -1066,6 +1114,12 @@ def register_sap_tools(mcp: FastMCP) -> None:  # pylint: disable=too-many-statem
             "Discover keyboard shortcuts available on the current SAP screen. "
             "Use BEFORE clicking buttons - shortcuts like F5, Ctrl+S are faster and more reliable. "
             "Returns action text and key combination for each available shortcut.\n\n"
+            "`shortcuts` holds only keys that sap_press_key can send. `not_sendable` lists the other "
+            "shortcuts found in the button titles, with the key text as SAP shows it (e.g. 'Entf', "
+            "'Alt+F10'): sap_press_key cannot send them, so click those buttons with sap_click_button. "
+            "Other text in brackets is left out, so a button can show a key that is in neither list: a key name "
+            "the tool does not know that stands without a modifier (e.g. 'Einfg'), or a hyphen spelling without "
+            "Ctrl with such a key.\n\n"
             "**Session parameter:**\n"
             '- session=None (default): Uses primary session ("s1")\n'
             '- session="s2": Targets specific session (for parallel agents)'
@@ -1093,6 +1147,7 @@ def register_sap_tools(mcp: FastMCP) -> None:  # pylint: disable=too-many-statem
             ShortcutsResult with list of ShortcutInfo objects containing:
             - action: Button/action text (e.g., "Person anlegen")
             - shortcut: Key combination with English key names (e.g., "F5", "Ctrl+S")
+            and in ``not_sendable`` the shortcuts sap_press_key cannot send, as SAP shows them.
         """
         try:
             backend = await get_backend(session=session, agent_id=agent_id, tool_name="sap_get_shortcuts")
@@ -1104,6 +1159,7 @@ def register_sap_tools(mcp: FastMCP) -> None:  # pylint: disable=too-many-statem
 
             # Parse titles/tooltips for shortcuts
             shortcuts: list[ShortcutInfo] = []
+            not_sendable: list[UnsendableShortcut] = []
             seen: set[tuple[str, str]] = set()
 
             for title in titles:
@@ -1119,9 +1175,13 @@ def register_sap_tools(mcp: FastMCP) -> None:  # pylint: disable=too-many-statem
                     continue
                 seen.add(key)
 
-                shortcuts.append(shortcut_info)
+                if _can_be_pressed(shortcut_info.shortcut):
+                    shortcuts.append(shortcut_info)
+                elif _is_key_combination(shortcut_info.shortcut):
+                    shown = title.strip().rsplit("(", 1)[1].removesuffix(")").strip()
+                    not_sendable.append(UnsendableShortcut(action=shortcut_info.action, shortcut=shown))
 
-            return ShortcutsResult(shortcuts=shortcuts)
+            return ShortcutsResult(shortcuts=shortcuts, not_sendable=not_sendable)
 
         except Exception as e:  # pylint: disable=broad-exception-caught
             logger.exception("Getting shortcuts")

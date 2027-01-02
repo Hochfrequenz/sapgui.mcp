@@ -4,6 +4,7 @@ from sapguimcp.lang.schema import (
     AbapgitSection,
     CatalogSection,
     CommonSection,
+    ConfirmButton,
     DumpSection,
     JobStatus,
     Key,
@@ -57,6 +58,13 @@ DE = LanguagePack(
         type_error=Text(("Fehler",)),
         type_info=Text(("Information", "Hinweis")),
         type_confirm=Text(("Bestätigung", "Ja", "Nein"), word=True),
+        confirm_buttons=canonical(
+            {
+                ConfirmButton.YES: Text(("Ja",)),
+                ConfirmButton.NO: Text(("Nein",)),
+                ConfirmButton.CANCEL: Text(("Abbrechen",)),
+            }
+        ),
         inactive_objects=Text(("Inaktive Objekte",), fold=False),
         original_language_hint=RegexText(("originalsprache", r"original-\s*und\s+anmeldesprache")),
         maintain_in_original=Text(("In Orig.spr. pflegen", "Pflege in Originalsprache")),
@@ -84,6 +92,9 @@ DE = LanguagePack(
                 Key.ENTER: Text(("Eingabe",), word=True),
                 Key.DELETE: Text(("Entf",), word=True),
                 Key.ESCAPE: Text(("Escape", "Esc"), word=True),
+                # SAP Help, "Dialog Status for Lists" (de-DE), not read from a tooltip
+                Key.PAGE_UP: Text(("Bild hoch",), word=True),
+                Key.PAGE_DOWN: Text(("Bild runter",), word=True),
             }
         ),
     ),
