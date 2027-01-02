@@ -75,6 +75,8 @@ EN = LanguagePack(
                 Key.ENTER: Text(("Enter",), word=True),
                 Key.DELETE: Text(("Delete",), word=True),
                 Key.ESCAPE: Text(("Escape", "Esc"), word=True),
+                Key.PAGE_UP: Text(("PageUp", "Page Up", "PgUp"), word=True),
+                Key.PAGE_DOWN: Text(("PageDown", "Page Down", "PgDn"), word=True),
             }
         ),
     ),

@@ -84,6 +84,9 @@ DE = LanguagePack(
                 Key.ENTER: Text(("Eingabe",), word=True),
                 Key.DELETE: Text(("Entf",), word=True),
                 Key.ESCAPE: Text(("Escape", "Esc"), word=True),
+                # SAP Help, "Dialog Status for Lists" (de-DE), not read from a tooltip
+                Key.PAGE_UP: Text(("Bild hoch",), word=True),
+                Key.PAGE_DOWN: Text(("Bild runter",), word=True),
             }
         ),
     ),

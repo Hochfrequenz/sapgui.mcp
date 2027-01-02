@@ -127,6 +127,8 @@ SOURCES: Mapping[str, Source] = MappingProxyType(
         "keys.names[Enter]": Manual("keyboard key name of the SAP GUI client, not in SAP's text tables"),
         "keys.names[Delete]": Manual("keyboard key name of the SAP GUI client, not in SAP's text tables"),
         "keys.names[Escape]": Manual("keyboard key name of the SAP GUI client, not in SAP's text tables"),
+        "keys.names[PageUp]": Manual("keyboard key name of the SAP GUI client, not in SAP's text tables"),
+        "keys.names[PageDown]": Manual("keyboard key name of the SAP GUI client, not in SAP's text tables"),
         "se09.status[Modifiable]": DomainValue("TRSTATUS", "D"),
         "se09.status[Released]": DomainValue("TRSTATUS", "R"),
         "se09.display_button": ScreenText("SAPLSEOD", "1000", "PUSH_DISPLAY", relation="fragment"),

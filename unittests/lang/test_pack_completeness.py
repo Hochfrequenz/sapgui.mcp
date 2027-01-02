@@ -137,15 +137,21 @@ def _check_no_collisions(view_name: str, mappings: dict[str, Mapping[StrEnum, Te
 
 
 def _check_untranslated_declared(pack: LanguagePack, reference: LanguagePack) -> None:
-    """A field equal to EN must be listed in ``same_as_en``, so a copied ``en.py`` fails."""
+    """A field equal to EN must be listed in ``same_as_en`` or ``pending``, so a copied ``en.py`` fails."""
     equal = {path for path, leaf in iter_leaves(pack) if leaf == resolve(reference, path)}
-    assert equal == pack.same_as_en
+    assert equal - pack.pending == pack.same_as_en
 
 
 def _check_same_as_en_entries(pack: LanguagePack, reference: LanguagePack) -> None:
     """Stale entries fail: every entry names a field that exists and still equals EN."""
     for path in pack.same_as_en:
         assert resolve(pack, path) == resolve(reference, path), path
+
+
+def _check_pending_entries(pack: LanguagePack) -> None:
+    """Every ``pending`` entry names a field and is not also recorded as verified."""
+    assert pack.pending <= {path for path, _ in iter_leaves(pack)}
+    assert not pack.pending & pack.same_as_en
 
 
 # ---------------------------------------------------------------------------
@@ -223,6 +229,13 @@ def test_untranslated_fields_are_declared(code: str) -> None:
 @pytest.mark.parametrize("code", [code for code in LANGUAGES if code != "EN"])
 def test_same_as_en_entries_resolve(code: str) -> None:
     _check_same_as_en_entries(lang.pack_for(code), EN)
+    _check_pending_entries(lang.pack_for(code))
+
+
+def test_italian_page_key_names_are_pending() -> None:
+    """No Italian source for them (#1225), so they are not recorded as verified."""
+    pending = lang.pack_for("IT").pending
+    assert {"keys.names[PageUp]", "keys.names[PageDown]"} <= pending
 
 
 # ---------------------------------------------------------------------------

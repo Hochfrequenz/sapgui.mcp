@@ -2664,8 +2664,8 @@ class DesktopBackend:
         session = self.require_session()
         try:
             vkey = key_to_vkey(key)
-        except KeyError:
-            return KeyboardResult(success=False, key=key, error=f"Unknown key: {key}")
+        except KeyError as exc:  # its message names the known keys
+            return KeyboardResult(success=False, key=key, error=str(exc.args[0]))
 
         def _press() -> tuple[str, str, str, str]:
             wnd_id = _active_window_id(session)

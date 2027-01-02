@@ -97,7 +97,8 @@ they may reject a language that this server accepts.
    Run it through ADT (`run_query`; these tables are development metadata). For `Manual` fields,
    log on in the new language and read the screen (window titles, framework texts). Fields
    that are deliberately identical to EN go into `same_as_en`. For a full pack the
-   untranslated-field test rejects any other value equal to EN; for a core pack the provisional
+   untranslated-field test rejects any other value equal to EN unless it is listed in `pending` (no source
+   yet); for a core pack the provisional
    guard requires every EN-equal field to be in `pending` or `same_as_en`. Remove each `TODO`
    comment once settled.
 4. **Verify against SAP** on every release you support:

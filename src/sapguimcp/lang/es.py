@@ -44,10 +44,13 @@ ES = CorePack(
     # tooltip read so far. activation_denied comes from the ES texts of message class EU in T100 (the same
     # texts the status bar shows), not from a failed activation seen on screen: in SE38 a failed activation
     # shows a popup titled "Error al activar" (EU 837), not a status bar text.
+    # The page keys have not been read either.
     pending=frozenset(
         {
             "status_type.activation_denied",
             "keys.names[Delete]",
+            "keys.names[PageUp]",
+            "keys.names[PageDown]",
         }
     ),
     popup=PopupSection(
@@ -114,6 +117,8 @@ ES = CorePack(
                 Key.ENTER: Text(("Enter", "Intro"), word=True),
                 Key.DELETE: Text(("Delete",), word=True),
                 Key.ESCAPE: Text(("Escape", "Esc"), word=True),
+                Key.PAGE_UP: Text(("PageUp", "Page Up", "PgUp"), word=True),
+                Key.PAGE_DOWN: Text(("PageDown", "Page Down", "PgDn"), word=True),
             }
         ),
     ),
