@@ -109,11 +109,38 @@ _MODIFIERS = (Key.CTRL, Key.SHIFT, Key.ALT)
 _SPECIAL_KEYS = (Key.ENTER, Key.DELETE, Key.ESCAPE, Key.PAGE_UP, Key.PAGE_DOWN)
 
 
+def _is_known_key(key: str) -> bool:
+    """A function key, a special key in any pack's spelling, or a single letter or digit."""
+    specials = {special.value for special in _SPECIAL_KEYS}
+    return bool(_FUNCTION_KEY.match(key)) or canonical_key_name(key) in specials or (len(key) == 1 and key.isalnum())
+
+
+def _with_plus_signs(shortcut: str) -> str | None:
+    """``shortcut`` with ``+`` instead of hyphens between modifiers and key (``Strg-S`` -> ``Strg+S``).
+
+    Hyphenated words are common text, and ``Alt`` and ``Shift`` are words (``Alt-Neu``, ``Shift-Plan``): without
+    Ctrl such a text counts only with a known key, else ``None``. Text that does not start with a modifier is returned
+    unchanged.
+    """
+    parts = re.split(r"\s*[+-]\s*", shortcut)
+    names = lang.universal().keys.names
+    *modifiers, key = parts
+    if "-" not in shortcut or not modifiers or not key:
+        return shortcut
+    if not all(any(names[modifier].equals(part) for modifier in _MODIFIERS) for part in modifiers):
+        return shortcut
+    if Key.CTRL.value not in map(canonical_key_name, modifiers) and not _is_known_key(key):
+        return None
+    return "+".join(parts)
+
+
 def _canonical_shortcut(shortcut: str) -> str | None:
     """The shortcut with canonical English key names, or ``None`` if it is no keyboard shortcut.
 
     Key names of every language pack are recognized (``lang.universal()``): ``Strg+Umschalt+F1``
     becomes ``Ctrl+Shift+F1``, ``Eingabe`` becomes ``Enter``, as the desktop key mapping accepts them.
+
+    Hyphens after modifiers count like ``+``, see :func:`_with_plus_signs`.
 
     Valid shortcuts are:
     - a function key (F1-F12)
@@ -121,6 +148,10 @@ def _canonical_shortcut(shortcut: str) -> str | None:
     - anything with a modifier (Ctrl, Shift, Alt and their localized names) as a whole word
     """
     names = lang.universal().keys.names
+    plus_spelling = _with_plus_signs(shortcut)
+    if plus_spelling is None:
+        return None
+    shortcut = plus_spelling
 
     if _FUNCTION_KEY.match(shortcut):
         return shortcut
@@ -1085,7 +1116,10 @@ def register_sap_tools(mcp: FastMCP) -> None:  # pylint: disable=too-many-statem
             "Returns action text and key combination for each available shortcut.\n\n"
             "`shortcuts` holds only keys that sap_press_key can send. `not_sendable` lists the other "
             "shortcuts found in the button titles, with the key text as SAP shows it (e.g. 'Entf', "
-            "'Alt+F10'): sap_press_key cannot send them, so click those buttons with sap_click_button.\n\n"
+            "'Alt+F10'): sap_press_key cannot send them, so click those buttons with sap_click_button. "
+            "Other text in brackets is left out, so a button can show a key that is in neither list: a key name "
+            "the tool does not know that stands without a modifier (e.g. 'Einfg'), or a hyphen spelling without "
+            "Ctrl with such a key.\n\n"
             "**Session parameter:**\n"
             '- session=None (default): Uses primary session ("s1")\n'
             '- session="s2": Targets specific session (for parallel agents)'

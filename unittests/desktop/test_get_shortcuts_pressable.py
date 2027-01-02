@@ -148,3 +148,50 @@ async def test_press_key_answers_an_unknown_key_with_the_known_keys() -> None:
     assert result.success is False
     assert result.key == "Ctrl+Q"
     assert result.error.startswith("Unknown key 'Ctrl+Q'. Known keys: Enter, F1-F12")
+
+
+@pytest.mark.parametrize(
+    ("title", "shortcut"),
+    [
+        ("Sichern (Strg-S)", "Ctrl+S"),
+        ("Suchen (Strg - F)", "Ctrl+F"),
+        ("Zurueck (Umschalt-F3)", "Shift+F3"),
+        ("Drucken (Strg-Umschalt-F1)", "Ctrl+Shift+F1"),
+        ("Weiter (Strg-Bild runter)", "Ctrl+PageDown"),
+    ],
+)
+@pytest.mark.anyio
+async def test_hyphen_spellings_are_resolved(title: str, shortcut: str) -> None:
+    """(#1236)."""
+    assert list((await _shortcuts([title])).values()) == [shortcut]
+
+
+@pytest.mark.anyio
+async def test_hyphen_spellings_without_a_key_code_are_named_as_sap_shows_them() -> None:
+    titles = ["Menue (Alt-F10)", "Ende (Strg-Ende)", "Loeschen (Umschalt-Entf)", "Anders (Alt-X)"]
+
+    result = await _get_shortcuts(titles)
+
+    assert not result.shortcuts
+    assert [info.shortcut for info in result.not_sendable] == ["Alt-F10", "Strg-Ende", "Umschalt-Entf", "Alt-X"]
+
+
+@pytest.mark.anyio
+async def test_hyphenated_words_are_no_shortcuts() -> None:
+    """``alt`` is German for old and ``shift`` is a word too: these only mention them."""
+    titles = ["Vergleich (Alt-Neu)", "Plan (Shift-Plan)", "Summe (Netto-Steuer)", "Stand (2024-01-01)"]
+
+    result = await _get_shortcuts(titles)
+
+    assert not result.shortcuts
+    assert not result.not_sendable
+
+
+@pytest.mark.anyio
+async def test_the_tool_description_says_which_bracket_text_is_left_out() -> None:
+    mcp = FastMCP("test")
+    sap_tools.register_sap_tools(mcp)
+    tool = await mcp.get_tool("sap_get_shortcuts")
+    assert tool is not None
+    assert tool.description is not None
+    assert "left out" in tool.description
