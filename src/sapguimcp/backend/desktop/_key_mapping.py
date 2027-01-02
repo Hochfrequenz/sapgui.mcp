@@ -1,6 +1,6 @@
 """Map key names to SAP GUI VKey numbers.
 
-SAP GUI's SendVKey accepts a numeric VKey code (0-36+). This module maps
+SAP GUI's SendVKey accepts a numeric VKey code (0 to 86). This module maps
 human-readable key names (as used by the MCP protocol's press_key method)
 to those numbers.
 
@@ -19,11 +19,11 @@ _VKEY_MAP: dict[str, int] = {
     **{f"f{i}": i for i in range(1, 13)},
     **{f"shift+f{i}": 12 + i for i in range(1, 13)},
     **{f"ctrl+f{i}": 24 + i for i in range(1, 13)},
+    **{f"ctrl+shift+f{i}": 36 + i for i in range(1, 13)},
     # SAP-conventional aliases (not literal OS keys — see module docstring)
     "escape": 12,  # F12 = Cancel in SAP
     "backspace": 3,  # F3 = Back in SAP
     "ctrl+s": 11,  # SAP Save = Ctrl+S → maps to VKey 11 (same as F11)
-    "ctrl+shift+f3": 24,  # Ctrl+Shift+F3 mapped as Shift+F12
 }
 
 
@@ -71,5 +71,5 @@ def key_to_vkey(key: str) -> int:
     """
     normalized = _normalize(key)
     if normalized not in _VKEY_MAP:
-        raise KeyError(f"Unknown key '{key}'. Known keys: Enter, F1-F12, Shift+F1-F12, Ctrl+F1-F12, Escape")
+        raise KeyError(f"Unknown key '{key}'. Known keys: Enter, F1-F12, Shift+, Ctrl+ and Ctrl+Shift+F1-F12, Escape")
     return _VKEY_MAP[normalized]
