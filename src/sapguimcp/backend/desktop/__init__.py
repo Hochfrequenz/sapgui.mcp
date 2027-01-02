@@ -51,6 +51,7 @@ from sapguimcp.backend.desktop._com_thread import (
 )
 from sapguimcp.backend.desktop._landscape import _find_landscape_path, _parse_landscape_xml
 from sapguimcp.backend.desktop._session_registry import DesktopSessionRegistry
+from sapguimcp.lang.schema import ConfirmButton
 
 #: Per-async-task session ID — set by BackendManager before each tool call.
 #: MUST be read on the async side (in require_session), NEVER inside a ComThread lambda.
@@ -156,10 +157,31 @@ def _confirms_activation(message: str) -> bool:
     return status_type.activation_confirmed.contains(message)
 
 
-def _classify_popup(title: str, message: str) -> PopupType:
-    """Popup type from keywords (any case) in its title and text, in every language.
+#: Function key hint at the end of a tooltip, e.g. "Cancel (F12)": an icon-only button has no other label.
+_KEY_HINT = re.compile(r"\s*\((?:[^()+\s]+\+)*F\d{1,2}\)$")
 
-    Error and info keywords match as substrings, confirm keywords only as whole words.
+
+def _is_yes_no_popup(button_labels: Sequence[str]) -> bool:
+    """True when the buttons are yes and no, optionally cancel, and nothing else, in any language.
+
+    A label is compared as a whole, without accelerator ``&``, extra blanks and a function key hint.
+    """
+    confirm_buttons = lang.universal().popup.confirm_buttons
+    found: set[ConfirmButton] = set()
+    for label in button_labels:
+        cleaned = _KEY_HINT.sub("", " ".join(label.replace("&", "").split()))
+        kind = next((kind for kind, text in confirm_buttons.items() if text.equals(cleaned)), None)
+        if kind is None:
+            return False
+        found.add(kind)
+    return {ConfirmButton.YES, ConfirmButton.NO} <= found
+
+
+def _classify_popup(title: str, message: str, button_labels: Sequence[str] = ()) -> PopupType:
+    """Popup type from keywords (any case) in its title and text, else from its buttons, in every language.
+
+    Error and info keywords match as substrings, confirm keywords only as whole words. The buttons
+    decide only when no keyword matches, so an error popup with yes/no buttons stays an error.
     """
     popup = lang.universal().popup
     combined = f"{message} {title}"
@@ -167,7 +189,7 @@ def _classify_popup(title: str, message: str) -> PopupType:
         return PopupType.ERROR
     if popup.type_info.contains(combined):
         return PopupType.INFO
-    if popup.type_confirm.contains(combined):
+    if popup.type_confirm.contains(combined) or _is_yes_no_popup(button_labels):
         return PopupType.CONFIRM
     return PopupType.UNKNOWN
 
@@ -3323,8 +3345,10 @@ class DesktopBackend:
             logger.debug("check_popup", extra={"found": False})
             return None
 
-        # Determine popup type from title/message heuristics
-        popup_type = _classify_popup(data["title"] or "", data["message"] or "")
+        # Determine popup type from title/message keywords, else from the button labels
+        popup_type = _classify_popup(
+            data["title"] or "", data["message"] or "", [b["label"] or "" for b in data["buttons"]]
+        )
 
         popup_buttons = [PopupButton(label=b["label"], id=b.get("id")) for b in data["buttons"]]
         logger.info(
