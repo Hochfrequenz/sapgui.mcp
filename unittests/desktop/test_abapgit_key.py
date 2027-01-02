@@ -125,10 +125,10 @@ def test_key_command_with_all_parts() -> None:
 @pytest.mark.parametrize(
     ("repo", "key", "message", "label"),
     [
-        ("R", "12", "Give only one of repo or key", "R"),
-        ("", "12", "Give only one of repo or key", ""),
-        (None, None, "Give exactly one of repo or key", "(none)"),
-        ("https://user:pw@host/x", "12", "Give only one of repo or key", "<redacted>"),
+        ("R", "12", "Give only one of repo, package or key", "R"),
+        ("", "12", "Give only one of repo, package or key", ""),
+        (None, None, "Give exactly one of repo, package or key", "(none)"),
+        ("https://user:pw@host/x", "12", "Give only one of repo, package or key", "<redacted>"),
         ("", None, "Invalid repository", ""),
         (None, "", "Invalid key", "key"),
     ],
@@ -208,7 +208,7 @@ async def test_success_reports_the_repository_name_and_sends_only_p_key() -> Non
 @pytest.mark.anyio
 async def test_pull_by_name_never_changes_repo_name() -> None:
     result, _ = await _pull(StatusBarInfo(type="S", message="Pull successful: OTHER"), repo="MINE", key=None)
-    assert (result.success, result.repo_name) == (True, "MINE")
+    assert (result.success, result.repo_name) == (False, "MINE")  # another repository (#1228), same name
 
 
 @pytest.mark.parametrize(

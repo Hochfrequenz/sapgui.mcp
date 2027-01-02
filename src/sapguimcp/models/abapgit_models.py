@@ -73,7 +73,8 @@ class AbapGitActionResult(BaseModel):
     action: Literal["pull", "stage", "diff", "check"] = Field(description="Action type")
     repo_name: str = Field(
         description=(
-            "Repository name; for a pull by key the name from the status text when reliable, else `key <12 digits>`"
+            "Repository name; for a pull by package the name of the chosen repository; for a pull by key the name "
+            "from the status text when reliable, else `key <12 digits>`"
         )
     )
     message: str | None = Field(default=None, description="Status message")
