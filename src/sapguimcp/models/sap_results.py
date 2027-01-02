@@ -481,12 +481,23 @@ class ShortcutInfo(BaseModel):
     shortcut: str = Field(description="Keyboard shortcut with English key names (e.g., 'F5', 'Ctrl+F5', 'Shift+F3')")
 
 
+class UnsendableShortcut(BaseModel):
+    """A shortcut a button shows that ``sap_press_key`` cannot send."""
+
+    action: str = Field(description="Action/button text")
+    shortcut: str = Field(description="Key text exactly as SAP shows it (e.g., 'Entf', 'Alt+F10')")
+
+
 class ShortcutsResult(ToolResult):
     """Result from sap_get_shortcuts tool."""
 
     shortcuts: list[ShortcutInfo] = Field(
         default_factory=list,
         description="List of keyboard shortcuts available on current screen",
+    )
+    not_sendable: list[UnsendableShortcut] = Field(
+        default_factory=list,
+        description="Shortcuts shown on the screen that sap_press_key cannot send; click those buttons instead",
     )
 
     @property
