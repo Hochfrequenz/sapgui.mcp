@@ -56,10 +56,15 @@ async def test_a_status_naming_another_repository_is_no_success(repo: str, statu
         repr(repo),
         f"{shown!r} was probably pulled",
         f"sap_abapgit_list_repos(name={shown!r})",
-        "Do not simply repeat",
-        "full name",
+        "If it is the one you wanted, no second call is needed",
+        "do not repeat this call",
+        "Update Z_ABAPGIT_PULL_MCP_SHORTCUT",
+        "in abapGit",
     ):
         assert fragment in (result.error or "")
+    # the report that answered takes the first hit: neither a full name nor a key selects exactly there
+    assert "full name" not in (result.error or "")
+    assert "key" not in (result.error or "")
 
 
 @pytest.mark.anyio
