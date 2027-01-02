@@ -77,6 +77,16 @@ class Key(StrEnum):
     ENTER = "Enter"
     DELETE = "Delete"
     ESCAPE = "Escape"
+    PAGE_UP = "PageUp"
+    PAGE_DOWN = "PageDown"
+
+
+class ConfirmButton(StrEnum):
+    """The buttons of SAP's yes/no decision popups."""
+
+    YES = "Yes"
+    NO = "No"
+    CANCEL = "Cancel"
 
 
 def canonical(entries: Mapping[S, Text]) -> Mapping[S, Text]:
@@ -104,6 +114,10 @@ class PopupSection:
     Every variant matches only as a whole word (``word=True`` in every pack), so ``Ja`` does not
     match in ``Jahr`` and ``No`` not in ``Note``. Compound or derived words no longer count either:
     ``Bestätigungsabfrage`` and ``Confirmation`` are not confirmations, as on the WebGUI."""
+    confirm_buttons: Mapping[ConfirmButton, Text]
+    """Button labels of a yes/no decision popup (#1213). A popup that no keyword classifies is a
+    confirmation if it has a yes and a no button and no other button than these and cancel. Compared
+    with the whole label, never searched in a text."""
     inactive_objects: Text
     """Title of the "Inactive Objects" popup during activation. ``fold=False``: the WebGUI checks it
     case-sensitively in the ARIA snapshot; the desktop lower-cases both sides itself."""
@@ -384,6 +398,9 @@ class LanguagePack:
     sm37: Sm37Section
     spro: SproSection
     st22: St22Section
+
+    pending: frozenset[str] = frozenset()
+    """Field paths not verified for this language (no source for the text). Never also in ``same_as_en``."""
 
 
 @dataclass(frozen=True, slots=True)
