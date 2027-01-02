@@ -10,6 +10,9 @@ to VKey 12 (F12/Cancel in SAP), not the literal Escape key.
 
 from __future__ import annotations
 
+from sapguimcp import lang
+from sapguimcp.lang.schema import Key
+
 # Standard SAP VKey table (from SAP GUI Scripting API, Table GUI_FKEY)
 _VKEY_MAP: dict[str, int] = {
     "enter": 0,
@@ -24,12 +27,41 @@ _VKEY_MAP: dict[str, int] = {
 }
 
 
+# Modifier order of the _VKEY_MAP entries
+_MODIFIER_ORDER = tuple(modifier.value.lower() for modifier in (Key.CTRL, Key.SHIFT, Key.ALT))
+
+
+def canonical_key_name(name: str) -> str:
+    """The English name of a key name of any language pack (``Strg`` -> ``Ctrl``), else ``name`` stripped.
+
+    Surrounding spaces are ignored and the comparison is case-insensitive.
+    """
+    stripped = name.strip()
+    for key, text in lang.universal().keys.names.items():
+        if text.equals(stripped):
+            return key.value
+    return stripped
+
+
+def _normalize(key: str) -> str:
+    """``key`` in the spelling of the ``_VKEY_MAP`` keys: lower case, English names, no spaces around ``+``."""
+    parts = [canonical_key_name(part).lower() for part in key.split("+")]
+    # "Control" is no pack's name, but the common spelling of Ctrl outside SAP
+    parts = [Key.CTRL.value.lower() if part == "control" else part for part in parts]
+    *modifiers, last = parts
+    if all(modifier in _MODIFIER_ORDER for modifier in modifiers):
+        modifiers.sort(key=_MODIFIER_ORDER.index)
+    return "+".join([*modifiers, last])
+
+
 def key_to_vkey(key: str) -> int:
     """Convert a key name to a SAP VKey number.
 
     Args:
         key: Key name like "Enter", "F5", "Ctrl+F2", "Escape".
-              Case-insensitive.
+              Case-insensitive. The key names of every language pack ("Strg",
+              "Umschalt", "Eingabe", ...) and "Control" work too, as do spaces
+              around "+" and any order of the modifiers.
 
     Returns:
         The SAP VKey number.
@@ -37,7 +69,7 @@ def key_to_vkey(key: str) -> int:
     Raises:
         KeyError: If the key name is not recognized.
     """
-    normalized = key.strip().lower()
+    normalized = _normalize(key)
     if normalized not in _VKEY_MAP:
         raise KeyError(f"Unknown key '{key}'. Known keys: Enter, F1-F12, Shift+F1-F12, Ctrl+F1-F12, Escape")
     return _VKEY_MAP[normalized]
