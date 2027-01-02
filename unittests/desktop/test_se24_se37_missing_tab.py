@@ -275,9 +275,15 @@ async def test_se37_tab_after_a_missing_one_waits_for_its_own_rows(tab: str) -> 
 
 
 def _se24_tabs(t: Any) -> dict[str, tuple[str, Rows]]:
+    # every column the lookup reads is there, as on a real table control: a missing one would be warned about
+    shared = (t.se24.kind_column, t.se24.visibility_column, t.se24.description_column)
+    method = dict.fromkeys((next(iter(column)) for column in shared), "")
+    attribute = method | dict.fromkeys(
+        (next(iter(column)) for column in (t.se24.type_ref_column, t.se24.initial_value_column)), ""
+    )
     rows = {
-        "methods": [{next(iter(t.se24.method_column)): "GET_DATA"}],
-        "attributes": [{next(iter(t.se24.attribute_column)): "MV_DATA"}],
+        "methods": [method | {next(iter(t.se24.method_column)): "GET_DATA"}],
+        "attributes": [attribute | {next(iter(t.se24.attribute_column)): "MV_DATA"}],
         "interfaces": [{next(iter(t.se24.interface_label)): "IF_DEMO"}],
         "properties": [],
     }
@@ -290,6 +296,7 @@ async def _lookup_class(
     opens_on: str = "properties",
     screen_out: list[_Screen] | None = None,
     header_text: str = "Text",
+    object_type: str = "class",
     **kwargs: Any,
 ) -> SE24Entry:
     with lang.use("DE"):
@@ -304,7 +311,7 @@ async def _lookup_class(
             screen_out.append(screen)
 
         def header(*_: Any) -> dict[str, str]:
-            return {"description": header_text} if screen.header_up() else {}
+            return {"description": header_text, "object_type": object_type} if screen.header_up() else {}
 
         with _page(screen), patch("sapguimcp.tools.se24_tools._read_se24_header", side_effect=header):
             entry = await _lookup_class_desktop(_backend(screen, "Display ZCL"), "ZCL", t)

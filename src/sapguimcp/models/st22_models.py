@@ -48,6 +48,11 @@ class ST22DumpListResult(ToolResult):
     dumps: list[ST22Dump] = Field(default_factory=list, description="Short dump entries")
     dump_count: int = Field(default=0, description="Total number of dumps found")
     date_searched: str = Field(default="", description="Date that was searched (YYYY-MM-DD)")
+    warnings: list[str] = Field(
+        default_factory=list,
+        exclude_if=lambda warnings: not warnings,  # an answer without a problem keeps its shape
+        description="What could not be read from the screen",
+    )
     retrieved_at: AwareDatetime = Field(description="When the data was retrieved")
 
 
@@ -55,4 +60,9 @@ class ST22DumpDetailResult(ToolResult):
     """Result of ST22 dump detail retrieval."""
 
     detail: ST22DumpDetail | None = Field(default=None, description="Dump detail data")
+    warnings: list[str] = Field(
+        default_factory=list,
+        exclude_if=lambda warnings: not warnings,  # an answer without a problem keeps its shape
+        description="What could not be read from the screen",
+    )
     retrieved_at: AwareDatetime = Field(description="When the data was retrieved")

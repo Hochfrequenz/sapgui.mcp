@@ -27,7 +27,12 @@ from sapguimcp.models import (
 )
 from sapguimcp.models.se37_models import SE37Exception, SE37Parameter, SE37ParameterCategory, SE37TypingMethod
 from sapguimcp.tools.desktop_wait_predicates import named_text_field_present, tab_table_control_loaded
-from sapguimcp.tools.table_helpers import read_tab_table_rows, tabs_not_read_warning
+from sapguimcp.tools.table_helpers import (
+    name_column_missing,
+    name_column_warning,
+    read_tab_table_rows,
+    tabs_not_read_warning,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -216,15 +221,6 @@ def _typing_column_missing(rows: list[dict[str, str]], t: LanguagePack) -> bool:
     return bool(parameter_rows) and all(t.se37.typing_column.first_key(row) is None for row in parameter_rows)
 
 
-def _name_column_missing(rows: list[dict[str, str]], column: Text) -> bool:
-    """Whether a tab has rows with content but none of them has the name column, i.e. the column was not found.
-
-    Rows without any content are no entries: they do not count.
-    """
-    filled_rows = [row for row in rows if any(cell.strip() for cell in row.values())]
-    return bool(filled_rows) and all(column.first_key(row) is None for row in filled_rows)
-
-
 async def _fill_fm_name_desktop(backend: DesktopBackend, fm_name: str, t: LanguagePack) -> bool:
     """Fill the function module name field of the SE37 initial screen. Returns whether a field was filled."""
     for label in t.se37.fm_field_label:
@@ -308,7 +304,7 @@ async def _lookup_fm_desktop(  # pylint: disable=too-many-locals
     warnings: list[str] = []
     if tabs_not_read:
         warnings.append(tabs_not_read_warning(tabs_not_read))
-        logger.warning("SE37 tabs not selected for %s: %s", fm_name.upper(), ", ".join(tabs_not_read))
+        logger.warning("SE37 tabs not read for %s: %s", fm_name.upper(), ", ".join(tabs_not_read))
     if any(_typing_column_missing(rows, t) for rows in (import_rows, export_rows, changing_rows, tables_rows)):
         warnings.append(
             "The typing column was not found on at least one parameter tab: "
@@ -324,13 +320,10 @@ async def _lookup_fm_desktop(  # pylint: disable=too-many-locals
             ("tables", tables_rows, t.se37.parameter_name_column),
             ("exceptions", exc_rows, t.se37.exception_column),
         )
-        if _name_column_missing(rows, column)
+        if name_column_missing(rows, column)
     ]
     if tabs_without_names:
-        warnings.append(
-            f"The name column was not found on these tabs: {', '.join(tabs_without_names)}. "
-            "Their entries are missing from this result."
-        )
+        warnings.append(name_column_warning(tabs_without_names))
         logger.warning("SE37 name column not found for %s on: %s", fm_name.upper(), ", ".join(tabs_without_names))
 
     return SE37Entry(

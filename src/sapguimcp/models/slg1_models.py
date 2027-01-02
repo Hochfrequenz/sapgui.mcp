@@ -42,6 +42,11 @@ class SLG1LogListResult(ToolResult):
         default_factory=dict,
         description="Filters that were applied to the search",
     )
+    warnings: list[str] = Field(
+        default_factory=list,
+        exclude_if=lambda warnings: not warnings,  # an answer without a problem keeps its shape
+        description="What could not be read from the screen",
+    )
     retrieved_at: AwareDatetime = Field(description="When the data was retrieved")
 
 

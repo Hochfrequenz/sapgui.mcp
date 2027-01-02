@@ -37,6 +37,7 @@ from sapguimcp.models.st22_models import (
 )
 from sapguimcp.tools.classic_list_helpers import read_classic_list_lines
 from sapguimcp.tools.desktop_wait_predicates import screen_changed
+from sapguimcp.tools.table_helpers import columns_not_found_warning
 from sapguimcp.user_date_format import resolve_user_date_format
 from sapguimcp.utils import format_sap_date_as
 
@@ -390,6 +391,17 @@ def _dump_cell(row: dict[str, str], technical: tuple[str, ...], title: Text) -> 
     return title.first_key(row) or ""
 
 
+def _column_warnings(missing: list[str]) -> list[str]:
+    """The ``warnings`` of a result for which the dump list lacks the columns of the fields ``missing``."""
+    if not missing:
+        return []
+    logger.warning("ST22 columns not found: %s", ", ".join(missing))
+    warning = columns_not_found_warning(missing)
+    if "time" in missing:  # lang-ok: field name; dump_index counts in the order of the list then
+        warning += " Without the time the dumps are not sorted latest first."  # lang-ok: our own message
+    return [warning]
+
+
 async def _st22_lookup_desktop(  # pylint: disable=too-many-locals,too-many-branches,too-many-return-statements
     backend: "DesktopBackend",
     t: LanguagePack,
@@ -455,11 +467,12 @@ async def _st22_lookup_desktop(  # pylint: disable=too-many-locals,too-many-bran
         "error_type": t.st22.col_error_type,
         "user": t.common.user,
     }
-    if (
-        dump_index is None
-        and table_data.rows
-        and not any(_has_column(table_data.headers, _DUMP_LIST_COLUMNS[n], title) for n, title in titles.items())
-    ):
+    missing = [
+        name
+        for name, title in titles.items()
+        if table_data.rows and not _has_column(table_data.headers, _DUMP_LIST_COLUMNS[name], title)
+    ]
+    if dump_index is None and len(missing) == len(titles):
         # Without any known column every dump would come back with empty fields; say so instead of success (#1154).
         # Only in list mode: opening a dump by index does not need the list columns. dump_count is the number of
         # rows the list showed, although none of them could be read into ``dumps``.
@@ -503,6 +516,7 @@ async def _st22_lookup_desktop(  # pylint: disable=too-many-locals,too-many-bran
             dumps=dumps,
             dump_count=len(dumps),
             date_searched=date_str,
+            warnings=_column_warnings(missing),
             retrieved_at=now,
         )
 
@@ -532,7 +546,11 @@ async def _st22_lookup_desktop(  # pylint: disable=too-many-locals,too-many-bran
     # Parse the detail text into structured fields
     detail = _parse_desktop_detail_lines(detail_lines, target_dump, t)
 
-    return ST22DumpDetailResult(detail=detail, retrieved_at=now)
+    # The detail takes these from the list: the error type, the program only without a call stack, and the order the
+    # dump_index counts in from the time.
+    in_detail = {"error_type": True, "time": True, "program": not detail.program}
+    warnings = _column_warnings([name for name in missing if in_detail.get(name)])
+    return ST22DumpDetailResult(detail=detail, warnings=warnings, retrieved_at=now)
 
 
 async def _st22_lookup(  # pylint: disable=too-many-return-statements,too-many-locals,too-many-branches
@@ -564,7 +582,9 @@ def register_st22_tools(mcp: FastMCP) -> None:
             "USE THIS instead of sap_transaction('ST22') - faster and returns structured data. "
             "Two-step workflow: call once without dump_index to list dumps, "
             "then call again with dump_index=N to read a specific dump's detail. "
-            "By default lists today's dumps. Use date parameter for other dates."
+            "By default lists today's dumps. Use date parameter for other dates. "
+            "warnings says if a column was not found in the dump list (then its values are missing: an empty value "
+            "there says nothing about the dump)."
         ),
     )
     async def sap_st22_lookup(  # pylint: disable=redefined-outer-name

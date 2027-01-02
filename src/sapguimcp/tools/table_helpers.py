@@ -16,10 +16,13 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from sapguimcp.backend.desktop._com_thread import _RPC_E_DISCONNECTED, _get_com_error_code
 from sapguimcp.tools.desktop_wait_predicates import find_tab_page, find_table_control_below
+
+if TYPE_CHECKING:
+    from sapguimcp.lang.text import Text
 
 logger = logging.getLogger(__name__)
 
@@ -250,4 +253,35 @@ def tabs_not_read_warning(tabs: list[str]) -> str:
         "These tabs could not be selected or did not come up: "  # lang-ok: our own message
         f"{', '.join(tabs)}. What they hold may be missing from this result: an empty list, an empty value or false "
         "there says nothing about the object."
+    )
+
+
+def name_column_missing(rows: list[dict[str, str]], column: Text) -> bool:
+    """Whether a table has rows with content but none of them has the name column, i.e. the column was not found.
+
+    Rows without any content are no entries: they do not count.
+    """
+    filled_rows = [row for row in rows if any(cell.strip() for cell in row.values())]
+    return bool(filled_rows) and all(column.first_key(row) is None for row in filled_rows)
+
+
+def name_column_warning(tabs: list[str]) -> str:
+    """The warning of a lookup entry for tabs whose name column was not found (#1239)."""
+    return (
+        f"The name column was not found on these tabs: {', '.join(tabs)}. "  # lang-ok: our own message
+        "Their entries are missing from this result."
+    )
+
+
+def columns_missing(rows: list[dict[str, str]], columns: dict[str, Text]) -> list[str]:
+    """The names (keys of ``columns``) of the columns that none of ``rows`` has. Without rows none is missing."""
+    return [name for name, title in columns.items() if rows and all(title.first_key(row) is None for row in rows)]
+
+
+def columns_not_found_warning(columns: list[str]) -> str:
+    """The warning for columns that were not found: their values are missing from the result (#1242)."""
+    return (
+        f"These columns were not found: {', '.join(columns)}. "  # lang-ok: our own message
+        "Their values are missing from this result: an empty value, 0, false or 'public' there says nothing about "
+        "what SAP holds."
     )
