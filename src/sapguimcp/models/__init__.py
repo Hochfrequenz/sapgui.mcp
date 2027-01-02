@@ -70,6 +70,7 @@ from sapguimcp.models.sap_results import (
     TableRow,
     ToolInfo,
     TransactionResult,
+    UnsendableShortcut,
 )
 from sapguimcp.models.se09_models import (
     TransportListResult,
@@ -205,6 +206,7 @@ __all__ = [
     "SetFieldResult",
     "ShortcutInfo",
     "ShortcutsResult",
+    "UnsendableShortcut",
     "StatusBarInfo",
     "TableData",
     "TableRow",
