@@ -99,13 +99,15 @@ class _Table:
 
 
 def _session(table: _Table) -> Any:
-    element = SimpleNamespace(type_as_number=80, id="wnd[0]/usr/tblSIG", text="", children=[])
-    wnd = SimpleNamespace(dump_tree=lambda: [element])
+    page = "wnd[0]/usr/tabsTAB/tabpSIG"
+    element = SimpleNamespace(type_as_number=80, id=f"{page}/tblSIG", text="", children=[])
+    tab = SimpleNamespace(type_as_number=91, id=page, text="Import", children=[element])
+    wnd = SimpleNamespace(dump_tree=lambda: [tab])
     return SimpleNamespace(find_by_id=lambda path: wnd if path == "wnd[0]" else table)
 
 
 def test_import_tab_reads_checkboxes_and_the_default_column_of_a_german_session() -> None:
-    rows = _read_se37_table_control(_session(_Table(list(_IMPORT))), _flatten)
+    rows = _read_se37_table_control(_session(_Table(list(_IMPORT))), _flatten, "Import")
     with lang.use("DE"):
         params = _parse_se37_params(rows, "import", lang.current("test"))
 
@@ -119,7 +121,7 @@ def test_import_tab_reads_checkboxes_and_the_default_column_of_a_german_session(
 
 def test_tables_tab_is_scrolled_past_the_visible_rows() -> None:
     table_rows = [(n, "LIKE", "BAPI", "", n != "RETURN", False, "") for n in _TABLES]
-    rows = _read_se37_table_control(_session(_Table(table_rows)), _flatten)
+    rows = _read_se37_table_control(_session(_Table(table_rows)), _flatten, "Import")
     with lang.use("DE"):
         params = _parse_se37_params(rows, "tables", lang.current("test"))
 
@@ -138,7 +140,7 @@ _OTHER_TYPINGS = [
 
 
 def _parse_rows(rows: list[tuple[Any, ...]]) -> list[Any]:
-    read = _read_se37_table_control(_session(_Table(rows)), _flatten)
+    read = _read_se37_table_control(_session(_Table(rows)), _flatten, "Import")
     with lang.use("DE"):
         return _parse_se37_params(read, "import", lang.current("test"))
 
@@ -199,7 +201,7 @@ async def _lookup_with_tabs(
     backend.require_session = MagicMock(return_value=MagicMock())
     backend.click_tab = AsyncMock()
     backend.com = MagicMock()
-    backend.com.run = AsyncMock(return_value={})  # header of the attributes tab
+    backend.com.run = AsyncMock(return_value={"TFTIT-STEXT": "Text"})  # header of the attributes tab
     tabs = AsyncMock(
         side_effect=[import_rows, export_rows, changing_rows or [], tables_rows or [], exception_rows or []]
     )
@@ -244,7 +246,7 @@ async def test_an_untyped_parameter_gives_no_warning() -> None:
 @pytest.mark.anyio
 async def test_a_missing_name_column_is_warned_about_with_its_tabs() -> None:
     """The signature must not look like that of a function module without parameters (#1239)."""
-    rows = _read_se37_table_control(_session(_Table(list(_IMPORT))), _flatten)
+    rows = _read_se37_table_control(_session(_Table(list(_IMPORT))), _flatten, "Import")
     unknown = [{("Unknown title" if k == "Parametername" else k): v for k, v in row.items()} for row in rows]
 
     entry = await _lookup_with_tabs(unknown, unknown)

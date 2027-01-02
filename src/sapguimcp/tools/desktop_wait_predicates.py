@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection
+    from collections.abc import Callable, Collection, Iterable
 
 _TYPE_TAB = 91
 _TYPE_TABLE_CONTROL = 80
@@ -78,6 +78,28 @@ def usr_child_count_changed(before_count: int) -> Callable[[Any], bool]:
     return _predicate
 
 
+def find_tab_page(flat: list[Any], tab_labels: Iterable[str]) -> Any | None:
+    """The tab page (GuiTab) in a flattened tree whose text matches one of ``tab_labels``, or None.
+
+    The labels are tried in order, each exactly first and then as a part of the text, as ``click_tab`` does.
+    """
+    tabs = [e for e in flat if e.type_as_number == _TYPE_TAB]
+    for label in tab_labels:
+        needle = label.strip().lower()
+        tab = next((e for e in tabs if e.text.strip().lower() == needle), None) or next(
+            (e for e in tabs if needle in e.text.strip().lower()), None
+        )
+        if tab is not None:
+            return tab
+    return None
+
+
+def find_table_control_below(flat: list[Any], tab_page: Any) -> Any | None:
+    """The first table control below ``tab_page``, or None. The ids of a tab page's controls start with its id."""
+    prefix = f"{tab_page.id}/"
+    return next((e for e in flat if e.type_as_number == _TYPE_TABLE_CONTROL and e.id.startswith(prefix)), None)
+
+
 def tab_table_control_loaded(tab_label: str) -> Callable[[Any], bool]:
     """Build a predicate: True once a table control exists below the tab page whose text matches ``tab_label``.
 
@@ -86,18 +108,10 @@ def tab_table_control_loaded(tab_label: str) -> Callable[[Any], bool]:
     """
     from sapguimcp.backend.desktop._element_finder import _flatten  # pylint: disable=import-outside-toplevel
 
-    needle = tab_label.strip().lower()
-
     def _predicate(session: Any) -> bool:
         flat = _flatten(session.find_by_id("wnd[0]").dump_tree())
-        tabs = [e for e in flat if e.type_as_number == _TYPE_TAB]
-        tab = next((e for e in tabs if e.text.strip().lower() == needle), None) or next(
-            (e for e in tabs if needle in e.text.strip().lower()), None
-        )
-        if tab is None:
-            return False
-        prefix = f"{tab.id}/"
-        return any(e.type_as_number == _TYPE_TABLE_CONTROL and e.id.startswith(prefix) for e in flat)
+        tab = find_tab_page(flat, (tab_label,))
+        return tab is not None and find_table_control_below(flat, tab) is not None
 
     return _predicate
 

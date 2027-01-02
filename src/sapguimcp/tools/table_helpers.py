@@ -19,6 +19,7 @@ import re
 from typing import Any, Literal, cast
 
 from sapguimcp.backend.desktop._com_thread import _RPC_E_DISCONNECTED, _get_com_error_code
+from sapguimcp.tools.desktop_wait_predicates import find_tab_page, find_table_control_below
 
 logger = logging.getLogger(__name__)
 
@@ -28,18 +29,24 @@ ColumnKeys = Literal["title", "name"]
 
 
 def _find_table_control_info(
-    session: Any, flatten_fn: Any, column_keys: ColumnKeys = "title"
+    session: Any, flatten_fn: Any, column_keys: ColumnKeys = "title", tab_labels: tuple[str, ...] | None = None
 ) -> tuple[str, list[str], int, int] | None:
     """Locate the first GuiTableControl (type 80) and return its metadata.
 
     ``column_keys`` selects the column keys, see :data:`ColumnKeys`.
 
     Returns ``(element_id, column_titles, row_count, visible_row_count)``
-    or ``None`` if no table control is found.
+    or ``None`` if no table control is found. With ``tab_labels``, only a table control below the tab page with one
+    of these texts counts.
     """
     wnd = session.find_by_id("wnd[0]")
     tree = cast(Any, wnd).dump_tree()
     flat = flatten_fn(tree)
+
+    if tab_labels is not None:
+        tab_page = find_tab_page(flat, tab_labels)
+        below = None if tab_page is None else find_table_control_below(flat, tab_page)
+        flat = [] if below is None else [below]
 
     for elem in flat:
         if elem.type_as_number != 80:
@@ -161,6 +168,27 @@ def read_table_control_all_rows(
     info = _find_table_control_info(session, flatten_fn, column_keys)
     if info is None:
         return []
+    return _read_rows(session, flatten_fn, info, read_checkboxes)
+
+
+def read_tab_table_rows(
+    session: Any, flatten_fn: Any, tab_labels: tuple[str, ...], read_checkboxes: bool = False
+) -> list[dict[str, str]] | None:
+    """All rows of the table control of the tab with one of ``tab_labels``, or None if that tab shows none.
+
+    None means that the tab is not the one on the screen, or not yet: the table control that may be there belongs to
+    another tab (#1245). An empty list is a tab that is up and lists nothing.
+    """
+    info = _find_table_control_info(session, flatten_fn, tab_labels=tab_labels)
+    if info is None:
+        return None
+    return _read_rows(session, flatten_fn, info, read_checkboxes)
+
+
+def _read_rows(
+    session: Any, flatten_fn: Any, info: tuple[str, list[str], int, int], read_checkboxes: bool
+) -> list[dict[str, str]]:
+    """All rows of the table control described by ``info`` (see ``_find_table_control_info``), scrolling as needed."""
     element_id, col_titles, total, visible = info
 
     if total <= visible:
@@ -216,10 +244,10 @@ def read_table_control_all_rows(
     return rows
 
 
-def unselected_tabs_warning(tabs: list[str]) -> str:
-    """The warning of a lookup entry for tabs that could not be selected (#1241)."""
+def tabs_not_read_warning(tabs: list[str]) -> str:
+    """The warning of a lookup entry for tabs that could not be selected (#1241) or did not come up (#1245)."""
     return (
-        "These tabs could not be selected: "  # lang-ok: our own message
+        "These tabs could not be selected or did not come up: "  # lang-ok: our own message
         f"{', '.join(tabs)}. What they hold may be missing from this result: an empty list, an empty value or false "
         "there says nothing about the object."
     )

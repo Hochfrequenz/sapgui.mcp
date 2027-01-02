@@ -16,7 +16,6 @@ from sapguimcp.tools.se24_tools import SE24Entry, SE24Error, _click_tab, _lookup
 if TYPE_CHECKING:
     from sapguimcp.lang import LanguagePack
 
-_ROW_A = [{"Attribut": "A"}]
 _ROW_B = [{"Attribut": "B"}]
 
 
@@ -89,21 +88,21 @@ async def test_click_tab_desktop_reports_a_missing_tab_with_a_warning(
 @pytest.mark.anyio
 async def test_read_tab_rows_populated_tab_costs_no_extra_wait(lang_de: LanguagePack) -> None:
     backend = _desktop_backend()
-    with patch("sapguimcp.tools.se24_tools.read_table_control_all_rows", return_value=_ROW_B):
-        rows = await _read_tab_rows(backend, lang_de.se24.attributes_tab, previous_rows=_ROW_A)
+    with patch("sapguimcp.tools.se24_tools.read_tab_table_rows", return_value=_ROW_B):
+        rows = await _read_tab_rows(backend, lang_de.se24.attributes_tab)
     assert rows == _ROW_B
     backend.wait_for_condition.assert_not_awaited()
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("first_read", [[], _ROW_A])
-async def test_read_tab_rows_waits_for_the_tabs_table_control_when_empty_or_unchanged(
+@pytest.mark.parametrize("first_read", [[], None])
+async def test_read_tab_rows_waits_for_the_tabs_table_control_when_empty_or_not_there(
     lang_de: LanguagePack,
-    first_read: list[dict[str, str]],
+    first_read: list[dict[str, str]] | None,
 ) -> None:
     backend = _desktop_backend()
-    with patch("sapguimcp.tools.se24_tools.read_table_control_all_rows", side_effect=[first_read, _ROW_B]):
-        rows = await _read_tab_rows(backend, lang_de.se24.attributes_tab, previous_rows=_ROW_A)
+    with patch("sapguimcp.tools.se24_tools.read_tab_table_rows", side_effect=[first_read, _ROW_B]):
+        rows = await _read_tab_rows(backend, lang_de.se24.attributes_tab)
     assert rows == _ROW_B
     backend.wait_for_condition.assert_awaited_once()
     assert backend.wait_for_condition.await_args.args[0].__qualname__.startswith("tab_table_control_loaded.")
@@ -114,8 +113,8 @@ async def test_read_tab_rows_waits_for_the_tabs_table_control_when_empty_or_unch
 async def test_read_tab_rows_unknown_tab_does_not_wait_for_a_control(lang_de: LanguagePack) -> None:
     backend = _desktop_backend()
     backend.click_tab = AsyncMock(side_effect=ValueError("no tab"))
-    with patch("sapguimcp.tools.se24_tools.read_table_control_all_rows", return_value=[]):
-        rows = await _read_tab_rows(backend, lang_de.se24.attributes_tab, previous_rows=[])
+    with patch("sapguimcp.tools.se24_tools.read_tab_table_rows", return_value=[]):
+        rows = await _read_tab_rows(backend, lang_de.se24.attributes_tab)
     assert rows is None
     backend.wait_for_condition.assert_not_awaited()
 
@@ -143,7 +142,7 @@ async def test_lookup_class_without_popup_waits_for_the_state_change_and_presses
 ) -> None:
     backend = _lookup_backend(popup=None)
     events = _record_calls(backend, "press_key", "wait_for_ready", "wait_for_condition")
-    with patch("sapguimcp.tools.se24_tools.read_table_control_all_rows", return_value=[]):
+    with patch("sapguimcp.tools.se24_tools.read_tab_table_rows", return_value=[]):
         result = await _lookup_class_desktop(backend, "CL_X", lang_de)
     assert isinstance(result, SE24Entry)
     backend.wait.assert_not_awaited()
@@ -163,7 +162,7 @@ async def test_lookup_class_without_popup_waits_for_the_state_change_and_presses
 async def test_lookup_class_with_a_popup_confirms_it_and_waits_again(lang_de: LanguagePack) -> None:
     backend = _lookup_backend(popup=SimpleNamespace(title="Language"))
     events = _record_calls(backend, "press_key", "wait_for_ready", "wait_for_condition")
-    with patch("sapguimcp.tools.se24_tools.read_table_control_all_rows", return_value=[]):
+    with patch("sapguimcp.tools.se24_tools.read_tab_table_rows", return_value=[]):
         result = await _lookup_class_desktop(backend, "CL_X", lang_de)
     assert isinstance(result, SE24Entry)
     f7 = events.index("press_key")
@@ -212,7 +211,7 @@ async def test_lookup_class_opens_the_properties_tab_last_and_returns_its_header
 
     backend.wait_for_condition = AsyncMock(side_effect=_record_wait)
     with (
-        patch("sapguimcp.tools.se24_tools.read_table_control_all_rows", return_value=[]),
+        patch("sapguimcp.tools.se24_tools.read_tab_table_rows", return_value=[]),
         patch("sapguimcp.tools.se24_tools._read_se24_header", return_value=header),
     ):
         result = await _lookup_class_desktop(backend, "CL_X", lang_de)
