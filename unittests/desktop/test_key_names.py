@@ -79,6 +79,7 @@ def test_every_key_the_tool_description_lists_is_accepted() -> None:
     tool = next(t for t in asyncio.run(mcp.list_tools()) if t.name == "sap_press_key")
     register = tool.fn.__doc__ or ""  # type: ignore[attr-defined]
     listed = re.findall(r'^\s*- "([^"]+)" -', register, flags=re.MULTILINE)
+    listed += re.findall(r'", "([^"]+)" - ', register)  # a second key on the same line
     assert "Ctrl+S" in listed
     for key in listed:
         key_to_vkey(key)

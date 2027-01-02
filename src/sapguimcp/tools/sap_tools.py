@@ -566,12 +566,16 @@ def register_sap_tools(mcp: FastMCP) -> None:  # pylint: disable=too-many-statem
         - "Ctrl+S" - Save (Sichern)
         - "Shift+F3" - Exit (Beenden)
         - "Enter" - Confirm
+        - "Ctrl+F" - Find, "Ctrl+G" - Find next (in lists)
+        - "PageUp" - Previous page, "PageDown" - Next page (in lists)
+        - "Ctrl+PageUp" - First page, "Ctrl+PageDown" - Last page (in lists)
         - "Escape" - SAP VKey 12 (F12/Cancel), not the Windows Esc key; screen dependent.
           To dismiss a popup use sap_close_popup.
 
         Args:
             key: Keyboard shortcut. Use "Ctrl+", "Shift+", "Alt+" prefixes for modifiers; "Control+",
-                "Strg+", "Umschalt+" and the other key names of the language packs work too.
+                "Strg+", "Umschalt+" and the other key names of the language packs work too. "PageUp",
+                "PageDown", "Ctrl+PageUp", "Ctrl+PageDown" and Ctrl keys like "Ctrl+F" work as well.
             session: Session ID (e.g., "s1", "s2"). None uses primary session.
             agent_id: Agent identifier for binding check. Optional.
 
